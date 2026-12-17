@@ -74,10 +74,7 @@ fn xlog_matches_python() {
 
     for c in d["prev_next"].as_array().unwrap() {
         let (sg, sz) = (st(&c["segment"]), u(&c["size"]));
-        for (key, got) in [
-            ("prev", previous_segment_name(sg, sz)),
-            ("next", next_segment_name(sg, sz)),
-        ] {
+        for (key, got) in [("prev", previous_segment_name(sg, sz)), ("next", next_segment_name(sg, sz))] {
             match ok(&c[key]) {
                 // Python yields a malformed negative name here; Rust errors.
                 Some(r) if st(r).contains('-') => assert!(got.is_err(), "{key} {sg} {sz}"),
@@ -118,11 +115,8 @@ fn xlog_matches_python() {
         }
     }
     for c in d["encode"].as_array().unwrap() {
-        let (t, l, s) = (
-            c["tli"].as_u64().unwrap() as u32,
-            c["log"].as_u64().unwrap() as u32,
-            c["seg"].as_u64().unwrap() as u32,
-        );
+        let (t, l, s) =
+            (c["tli"].as_u64().unwrap() as u32, c["log"].as_u64().unwrap() as u32, c["seg"].as_u64().unwrap() as u32);
         assert_eq!(encode_segment_name(t, l, s), st(&c["name"]));
         assert_eq!(encode_history_file_name(t), st(&c["history"]));
     }

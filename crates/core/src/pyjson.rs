@@ -80,11 +80,9 @@ mod tests {
     #[test]
     fn matches_python_defaults() {
         let v = json!({"a": [1, 2.5, 1e-5, 120.0, null, true], "é\n": "😀\u{7f}\"\\"});
-        let expected = [
-            "{\"a\": [1, 2.5, 1e-05, 120.0, null, true], ",
-            "\"\\u00e9\\n\": \"\\ud83d\\ude00\\u007f\\\"\\\\\"}",
-        ]
-        .concat();
+        let expected =
+            ["{\"a\": [1, 2.5, 1e-05, 120.0, null, true], ", "\"\\u00e9\\n\": \"\\ud83d\\ude00\\u007f\\\"\\\\\"}"]
+                .concat();
         assert_eq!(dumps(&v), expected);
     }
 }

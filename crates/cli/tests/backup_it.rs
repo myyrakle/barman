@@ -37,7 +37,9 @@ fn on_first_multipart(prefix: &str, abort: bool, mut done: impl FnMut() -> bool)
             if keys.is_empty() {
                 // the backup id is known once the STARTED backup.info is there
                 let r = c.list_objects_v2().bucket(BUCKET).prefix(&base).send().await.unwrap();
-                if let Some(id) = r.contents().iter().filter_map(|o| o.key()?.strip_prefix(&base)?.split('/').next()).next() {
+                if let Some(id) =
+                    r.contents().iter().filter_map(|o| o.key()?.strip_prefix(&base)?.split('/').next()).next()
+                {
                     keys = archive_keys(prefix, SERVER, id);
                 }
             }
@@ -106,7 +108,11 @@ fn rust_backup_python_restore_checksums_equal() {
     r.assert_backup_label_used(&field(&backup_info(&prefix, SERVER, &id), "begin_xlog"));
     assert_eq!(checksums(RESTORE_PORT), before);
     // the tablespace is restored at the mapped location
-    let loc = psql_ok(RESTORE_PORT, "postgres", &format!("SELECT pg_tablespace_location(oid) FROM pg_tablespace WHERE spcname = '{TABLESPACE}'"));
+    let loc = psql_ok(
+        RESTORE_PORT,
+        "postgres",
+        &format!("SELECT pg_tablespace_location(oid) FROM pg_tablespace WHERE spcname = '{TABLESPACE}'"),
+    );
     assert_eq!(loc.trim(), r.ts_dir);
 }
 
@@ -148,22 +154,33 @@ fn backup_info_done_and_python_show_ok() {
     assert!(label.contains(&format!("LABEL: Barman backup cloud {id}")), "{label}");
     // end_wal / end_offset are what PostgreSQL computes for end_xlog
     let end_xlog = field(&info, "end_xlog");
-    let pg = psql_ok(5432, "postgres", &format!("SELECT file_name || ' ' || file_offset FROM pg_walfile_name_offset('{end_xlog}')"));
+    let pg = psql_ok(
+        5432,
+        "postgres",
+        &format!("SELECT file_name || ' ' || file_offset FROM pg_walfile_name_offset('{end_xlog}')"),
+    );
     assert_eq!(pg.trim(), format!("{} {}", field(&info, "end_wal"), field(&info, "end_offset")));
     let pg = psql_ok(5432, "postgres", &format!("SELECT file_offset FROM pg_walfile_name_offset('{begin_xlog}')"));
     assert_eq!(pg.trim(), field(&info, "begin_offset"));
-    assert_eq!(field(&info, "systemid"), psql_ok(5432, "postgres", "SELECT system_identifier FROM pg_control_system()").trim());
+    assert_eq!(
+        field(&info, "systemid"),
+        psql_ok(5432, "postgres", "SELECT system_identifier FROM pg_control_system()").trim()
+    );
     assert!(field(&info, "copy_stats").starts_with("{'total_time': "));
 
     // the original reads it
-    let o = python("barman-cloud-backup-show", &["--endpoint-url", ENDPOINT, "--format", "json", &url(&prefix), SERVER, &id]);
+    let o = python(
+        "barman-cloud-backup-show",
+        &["--endpoint-url", ENDPOINT, "--format", "json", &url(&prefix), SERVER, &id],
+    );
     let show: serde_json::Value = serde_json::from_str(&ok(&o)).unwrap();
     let b = &show["cloud"];
     assert_eq!(b["status"], "DONE");
     assert_eq!(b["backup_id"], id.as_str());
     assert_eq!(b["begin_wal"], begin_wal.as_str());
     assert_eq!(b["tablespaces"][0][0], TABLESPACE);
-    let o = python("barman-cloud-backup-list", &["--endpoint-url", ENDPOINT, "--format", "json", &url(&prefix), SERVER]);
+    let o =
+        python("barman-cloud-backup-list", &["--endpoint-url", ENDPOINT, "--format", "json", &url(&prefix), SERVER]);
     assert!(ok(&o).contains(&id));
 }
 
@@ -177,13 +194,30 @@ fn backup_info_fields_match_python() {
     ok(&rust_backup(&prefix, &["--zstd"]));
     let py = backup_info(&prefix, "py", &backup_ids(&prefix, "py")[0]);
     let rs = backup_info(&prefix, SERVER, &only_backup_id(&prefix));
-    let shape = |t: &str| -> Vec<(String, bool)> { info_fields(t).into_iter().map(|(k, v)| (k, v == "None")).collect() };
+    let shape =
+        |t: &str| -> Vec<(String, bool)> { info_fields(t).into_iter().map(|(k, v)| (k, v == "None")).collect() };
     assert_eq!(shape(&rs), shape(&py), "\nrust:\n{rs}\npython:\n{py}");
-    for k in ["config_file", "hba_file", "ident_file", "pgdata", "systemid", "tablespaces", "version", "xlog_segment_size", "data_checksums", "summarize_wal", "timeline", "server_name", "status"] {
+    for k in [
+        "config_file",
+        "hba_file",
+        "ident_file",
+        "pgdata",
+        "systemid",
+        "tablespaces",
+        "version",
+        "xlog_segment_size",
+        "data_checksums",
+        "summarize_wal",
+        "timeline",
+        "server_name",
+        "status",
+    ] {
         assert_eq!(field(&rs, k), field(&py, k), "{k}");
     }
     let cs = |t: &str| field(t, "copy_stats");
-    let keys = |s: String| -> Vec<String> { s.split(": ").filter_map(|p| p.rsplit('\'').nth(1).map(str::to_string)).collect() };
+    let keys = |s: String| -> Vec<String> {
+        s.split(": ").filter_map(|p| p.rsplit('\'').nth(1).map(str::to_string)).collect()
+    };
     assert_eq!(keys(cs(&rs)), keys(cs(&py)));
 }
 
@@ -229,7 +263,20 @@ fn backup_fails_marks_failed() {
     let Some(_g) = start() else { return };
     let prefix = uniq("s3fail");
     let u = url(&prefix);
-    let mut child = spawn(&[RUST, "barman-cloud-backup", "--user", "postgres", "--endpoint-url", ENDPOINT, "--immediate-checkpoint", "--jobs", "1", "--gzip", &u, SERVER]);
+    let mut child = spawn(&[
+        RUST,
+        "barman-cloud-backup",
+        "--user",
+        "postgres",
+        "--endpoint-url",
+        ENDPOINT,
+        "--immediate-checkpoint",
+        "--jobs",
+        "1",
+        "--gzip",
+        &u,
+        SERVER,
+    ]);
     let aborted = on_first_multipart(&prefix, true, || child.try_wait().unwrap().is_some());
     if !aborted {
         let mut err = String::new();
@@ -274,10 +321,27 @@ fn backup_connection_lost_marks_failed() {
     let prefix = uniq("pglost");
     let u = url(&prefix);
     // gzip is single threaded: the copy lasts long enough to kill the session.
-    let mut child = spawn(&[RUST, "barman-cloud-backup", "--user", "postgres", "--endpoint-url", ENDPOINT, "--immediate-checkpoint", "--gzip", "--keepalive-interval", "1", &u, SERVER]);
+    let mut child = spawn(&[
+        RUST,
+        "barman-cloud-backup",
+        "--user",
+        "postgres",
+        "--endpoint-url",
+        ENDPOINT,
+        "--immediate-checkpoint",
+        "--gzip",
+        "--keepalive-interval",
+        "1",
+        &u,
+        SERVER,
+    ]);
     // kill the session once the copy is running
     assert!(on_first_multipart(&prefix, false, || child.try_wait().unwrap().is_some()), "copy phase not seen");
-    let n = psql(5432, "postgres", "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'barman_cloud_backup'");
+    let n = psql(
+        5432,
+        "postgres",
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'barman_cloud_backup'",
+    );
     assert_eq!(n.trim(), "t", "backup session not found");
     let status = child.wait().unwrap();
     let mut err = String::new();

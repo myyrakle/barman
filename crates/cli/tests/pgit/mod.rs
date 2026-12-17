@@ -79,7 +79,11 @@ fn setup() {
     psql_ok(5432, "postgres", "SELECT pg_switch_wal()");
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        let failed = psql(5432, "postgres", "SELECT coalesce(last_failed_time > coalesce(last_archived_time, 'epoch'), false) FROM pg_stat_archiver");
+        let failed = psql(
+            5432,
+            "postgres",
+            "SELECT coalesce(last_failed_time > coalesce(last_archived_time, 'epoch'), false) FROM pg_stat_archiver",
+        );
         if failed.trim() == "f" {
             break;
         }
@@ -240,10 +244,15 @@ impl Restored {
              listen_addresses = ''\n\
              port = {RESTORE_PORT}\n"
         );
-        ok(&exec(&["sh", "-c", &format!(
-            "chmod 700 {d} && touch {d}/recovery.signal && printf '%s' \"$0\" >> {d}/postgresql.auto.conf",
-            d = self.dir
-        ), &conf]));
+        ok(&exec(&[
+            "sh",
+            "-c",
+            &format!(
+                "chmod 700 {d} && touch {d}/recovery.signal && printf '%s' \"$0\" >> {d}/postgresql.auto.conf",
+                d = self.dir
+            ),
+            &conf,
+        ]));
         self.started = true;
         let log = format!("{}/startup.log", self.dir);
         let o = exec(&["pg_ctl", "-D", &self.dir, "-l", &log, "-w", "-t", "600", "start"]);
@@ -345,13 +354,15 @@ pub fn abort_multipart(key: &str, upload_id: &str) {
 
 /// `key=value` lines of a backup.info.
 pub fn info_fields(text: &str) -> Vec<(String, String)> {
-    text.lines()
-        .filter_map(|l| l.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
-        .collect()
+    text.lines().filter_map(|l| l.split_once('=').map(|(k, v)| (k.to_string(), v.to_string()))).collect()
 }
 
 pub fn field(text: &str, name: &str) -> String {
-    info_fields(text).into_iter().find(|(k, _)| k == name).map(|(_, v)| v).unwrap_or_else(|| panic!("no {name} in\n{text}"))
+    info_fields(text)
+        .into_iter()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v)
+        .unwrap_or_else(|| panic!("no {name} in\n{text}"))
 }
 
 /// Backup ids under `<prefix>/<server>/base/`.

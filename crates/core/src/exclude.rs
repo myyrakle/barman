@@ -21,13 +21,7 @@
 //! anything deeper is `dir/sub/name` (no `./` prefix).
 
 /// `PGDATA_EXCLUDE_LIST` (original order).
-pub const PGDATA_EXCLUDE_LIST: &[&str] = &[
-    "/pg_log/*",
-    "/log/*",
-    "/pg_xlog/*",
-    "/pg_wal/*",
-    "/global/pg_control",
-];
+pub const PGDATA_EXCLUDE_LIST: &[&str] = &["/pg_log/*", "/log/*", "/pg_xlog/*", "/pg_wal/*", "/global/pg_control"];
 
 /// `EXCLUDE_LIST` (original order).
 pub const EXCLUDE_LIST: &[&str] = &[
@@ -53,11 +47,7 @@ pub const EXCLUDE_LIST: &[&str] = &[
 /// (`CloudBackupUploader._backup_data_files`). The caller appends the
 /// tablespace-specific entries (`/pg_tblspc/<oid>` and in-PGDATA locations).
 pub fn pgdata_excludes() -> Vec<String> {
-    PGDATA_EXCLUDE_LIST
-        .iter()
-        .chain(EXCLUDE_LIST)
-        .map(|s| s.to_string())
-        .collect()
+    PGDATA_EXCLUDE_LIST.iter().chain(EXCLUDE_LIST).map(|s| s.to_string()).collect()
 }
 
 /// WarehousePG identity of a backup (`BackupInfo.is_whpg`): `whpg_dbid` and
@@ -70,24 +60,16 @@ pub struct Whpg {
 
 /// `get_tablespace_filters(backup_info, server_major_version)` →
 /// `(include, exclude)`.
-pub fn tablespace_filters(
-    server_major_version: &str,
-    whpg: Option<Whpg>,
-) -> (Vec<String>, Vec<String>) {
+pub fn tablespace_filters(server_major_version: &str, whpg: Option<Whpg>) -> (Vec<String>, Vec<String>) {
     let ex = |head: Vec<String>| -> Vec<String> {
-        head.into_iter()
-            .chain(EXCLUDE_LIST.iter().map(|s| s.to_string()))
-            .collect()
+        head.into_iter().chain(EXCLUDE_LIST.iter().map(|s| s.to_string())).collect()
     };
     match whpg {
         Some(w) => {
             // Python `//` floors; versions are non-negative in practice.
             let major = w.version.div_euclid(10000);
             let exclude = ex(vec!["/*".to_string(), format!("/{}/*", w.dbid)]);
-            let include = vec![
-                format!("/{}", w.dbid),
-                format!("/{}/GPDB_{}_*", w.dbid, major),
-            ];
+            let include = vec![format!("/{}", w.dbid), format!("/{}/GPDB_{}_*", w.dbid, major)];
             (include, exclude)
         }
         None => {
@@ -105,12 +87,7 @@ pub fn tablespace_filters(
 /// `path` is raw bytes (Unix paths need not be UTF-8); it is matched as the
 /// Python `str` the original would see (UTF-8 sequences are one character,
 /// every undecodable byte is one character, as with `surrogateescape`).
-pub fn path_allowed(
-    exclude: &[String],
-    include: Option<&[String]>,
-    path: &[u8],
-    is_dir: bool,
-) -> bool {
+pub fn path_allowed(exclude: &[String], include: Option<&[String]>, path: &[u8], is_dir: bool) -> bool {
     let units = to_units(path);
     if let Some(inc) = include {
         if !inc.is_empty() && match_path(inc, &units, is_dir) {
@@ -260,19 +237,10 @@ mod tests {
 
     #[test]
     fn pgdata_rules() {
-        let ex: Vec<&str> = PGDATA_EXCLUDE_LIST
-            .iter()
-            .chain(EXCLUDE_LIST)
-            .copied()
-            .collect();
+        let ex: Vec<&str> = PGDATA_EXCLUDE_LIST.iter().chain(EXCLUDE_LIST).copied().collect();
         assert!(allowed(&ex, None, ".", true));
         assert!(allowed(&ex, None, "pg_wal", true));
-        assert!(!allowed(
-            &ex,
-            None,
-            "pg_wal/000000010000000000000001",
-            false
-        ));
+        assert!(!allowed(&ex, None, "pg_wal/000000010000000000000001", false));
         assert!(!allowed(&ex, None, "pg_wal/archive_status", true));
         assert!(!allowed(&ex, None, "./postmaster.pid", false));
         assert!(allowed(&ex, None, "./postmaster.pidx", false));
@@ -298,13 +266,7 @@ mod tests {
         assert!(!allowed(&ex, Some(&inc), "PG_15_202209061", true));
         // `/*` is `[^/]*`: root-level files (`./x`) are NOT excluded (original quirk)
         assert!(allowed(&ex, Some(&inc), "./stray", false));
-        let (inc, ex) = tablespace_filters(
-            "7",
-            Some(Whpg {
-                dbid: 3,
-                version: 70100,
-            }),
-        );
+        let (inc, ex) = tablespace_filters("7", Some(Whpg { dbid: 3, version: 70100 }));
         assert_eq!(inc, vec!["/3", "/3/GPDB_7_*"]);
         assert_eq!(&ex[..2], &["/*".to_string(), "/3/*".to_string()]);
     }

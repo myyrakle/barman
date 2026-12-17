@@ -64,10 +64,8 @@ where
         SdkError::ServiceError(se) => {
             let code = se.err().code().unwrap_or("");
             // boto3 style: "An error occurred (Code) when calling the X operation: message"
-            let detail = format!(
-                "An error occurred ({code}) when calling {what}: {}",
-                se.err().message().unwrap_or("")
-            );
+            let detail =
+                format!("An error occurred ({code}) when calling {what}: {}", se.err().message().unwrap_or(""));
             match code {
                 "NoSuchBucket" => CloudError::NoSuchBucket(detail),
                 "NoSuchKey" | "NoSuchUpload" | "NotFound" => CloudError::NotFound(detail),
@@ -140,9 +138,7 @@ pub struct S3Target {
 
 impl S3Target {
     pub fn parse(url: &str) -> std::result::Result<Self, CliError> {
-        let rest = url
-            .strip_prefix("s3://")
-            .ok_or_else(|| CliError::new(format!("Invalid s3 URL address: {url}")))?;
+        let rest = url.strip_prefix("s3://").ok_or_else(|| CliError::new(format!("Invalid s3 URL address: {url}")))?;
         let (bucket, path) = rest.split_once('/').unwrap_or((rest, ""));
         if bucket.is_empty() {
             return Err(CliError::new(format!("Invalid s3 URL address: {url}")));
@@ -222,12 +218,7 @@ impl Store {
         if style == Some("path") || (args.endpoint_url.is_some() && style != Some("virtual")) {
             b = b.force_path_style(true);
         }
-        Ok(Store {
-            client: Client::from_conf(b.build()),
-            target,
-            default_tags: args.tags.clone(),
-            jobs: jobs.max(1),
-        })
+        Ok(Store { client: Client::from_conf(b.build()), target, default_tags: args.tags.clone(), jobs: jobs.max(1) })
     }
 
     fn tags_for<'a>(&'a self, over: Option<&'a [(String, String)]>) -> &'a [(String, String)] {
@@ -272,7 +263,10 @@ impl Store {
                 Ok(_) => return Ok(()),
                 Err(e) => match error_code(&e).as_deref() {
                     Some("PreconditionFailed") => {
-                        return Err(CloudError::Exists(format!("Object {key} already exists in bucket {}", self.bucket())))
+                        return Err(CloudError::Exists(format!(
+                            "Object {key} already exists in bucket {}",
+                            self.bucket()
+                        )))
                     }
                     // 409 on concurrent conditional writes: retry once
                     Some("ConditionalRequestConflict") if attempt == 0 => continue,
@@ -497,9 +491,7 @@ impl Store {
             }
         }
         if r.object_lock_legal_hold_status() == Some(&ObjectLockLegalHoldStatus::On) {
-            return Ok(Some(
-                "Object has a legal hold and can't be deleted until the legal hold is removed".into(),
-            ));
+            return Ok(Some("Object has a legal hold and can't be deleted until the legal hold is removed".into()));
         }
         Ok(None)
     }
@@ -519,10 +511,7 @@ impl Store {
             .send()
             .await
             .map_err(|e| classify(&format!("create multipart {key}"), e))?;
-        let upload_id = r
-            .upload_id()
-            .ok_or_else(|| CloudError::Other("no upload id returned".into()))?
-            .to_string();
+        let upload_id = r.upload_id().ok_or_else(|| CloudError::Other("no upload id returned".into()))?.to_string();
         Ok(MultipartWriter {
             client: self.client.clone(),
             bucket: self.target.bucket.clone(),
@@ -614,7 +603,8 @@ impl MultipartWriter {
         self.reap()?;
         let n = self.next_part;
         self.next_part += 1;
-        let (client, bucket, key, uid) = (self.client.clone(), self.bucket.clone(), self.key.clone(), self.upload_id.clone());
+        let (client, bucket, key, uid) =
+            (self.client.clone(), self.bucket.clone(), self.key.clone(), self.upload_id.clone());
         self.tasks.spawn(async move {
             let _permit = permit;
             let start = SystemTime::now();

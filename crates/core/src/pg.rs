@@ -75,9 +75,7 @@ pub fn build_conninfo(host: Option<&str>, port: Option<&str>, user: Option<&str>
 /// `PostgreSQL.parse_dsn`: `dict(x.split("=", 1) for x in dsn.split())`.
 /// `None` when a token has no `=` (the original raises `ConninfoException`).
 pub fn parse_dsn(dsn: &str) -> Option<Vec<(String, String)>> {
-    dsn.split_whitespace()
-        .map(|t| t.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
-        .collect()
+    dsn.split_whitespace().map(|t| t.split_once('=').map(|(k, v)| (k.to_string(), v.to_string()))).collect()
 }
 
 /// psycopg2 literal of a `str` argument.
@@ -473,7 +471,8 @@ impl PgConn {
                 rows.into_iter()
                     .map(|r| {
                         let get = |i: usize| r.get(i).cloned().flatten().unwrap_or_default();
-                        let oid = get(1).parse::<i64>().map_err(|_| PgError(format!("invalid tablespace oid {}", get(1))))?;
+                        let oid =
+                            get(1).parse::<i64>().map_err(|_| PgError(format!("invalid tablespace oid {}", get(1))))?;
                         Ok(Tablespace { name: get(0), oid, location: get(2) })
                     })
                     .collect::<Result<Vec<_>>>()
@@ -506,14 +505,10 @@ impl PgConn {
         } else {
             ("text,bool", "bool", String::new())
         };
-        let start_check = format!(
-            "has_function_privilege(CURRENT_USER, '{}({start_args})', 'EXECUTE')",
-            n.pg_backup_start
-        );
-        stop_check.push_str(&format!(
-            "has_function_privilege(CURRENT_USER, '{}({stop_args})', 'EXECUTE')",
-            n.pg_backup_stop
-        ));
+        let start_check =
+            format!("has_function_privilege(CURRENT_USER, '{}({start_args})', 'EXECUTE')", n.pg_backup_start);
+        stop_check
+            .push_str(&format!("has_function_privilege(CURRENT_USER, '{}({stop_args})', 'EXECUTE')", n.pg_backup_stop));
         let q = format!(
             "
         SELECT
@@ -665,7 +660,10 @@ impl PgConn {
         let n = &self.names;
         let r: Result<String> = async {
             let pre_q = if self.server_version >= 170000 {
-                format!("SELECT ({}(location)).* FROM {}() AS location", n.pg_walfile_name_offset, n.pg_current_wal_insert_lsn)
+                format!(
+                    "SELECT ({}(location)).* FROM {}() AS location",
+                    n.pg_walfile_name_offset, n.pg_current_wal_insert_lsn
+                )
             } else {
                 format!("SELECT {}({}())", n.pg_walfile_name, n.pg_current_wal_insert_lsn)
             };

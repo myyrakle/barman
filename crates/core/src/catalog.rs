@@ -83,10 +83,7 @@ pub fn join(parts: &[&str]) -> String {
 pub fn is_backup_id(s: &str) -> bool {
     let s = s.strip_suffix('\n').unwrap_or(s);
     let b = s.as_bytes();
-    b.len() == 15
-        && b[..8].iter().all(u8::is_ascii_digit)
-        && b[8] == b'T'
-        && b[9..].iter().all(u8::is_ascii_digit)
+    b.len() == 15 && b[..8].iter().all(u8::is_ascii_digit) && b[8] == b'T' && b[9..].iter().all(u8::is_ascii_digit)
 }
 
 /// `os.path.splitext(name)` limited to the last extension.
@@ -142,9 +139,7 @@ impl Catalog {
         };
         let text = String::from_utf8(bytes)
             .map_err(|e| CatalogError::Other(format!("backup.info of {backup_id} is not UTF-8: {e}")))?;
-        BackupInfo::load(backup_id, &text)
-            .map(Some)
-            .map_err(|e| CatalogError::Other(e.to_string()))
+        BackupInfo::load(backup_id, &text).map(Some).map_err(|e| CatalogError::Other(e.to_string()))
     }
 
     /// `remote_open` + read: `Ok(None)` only for `NoSuchKey`.
@@ -155,10 +150,7 @@ impl Catalog {
             Err(e) => return Err(e.into()),
         };
         let mut buf = Vec::new();
-        stream
-            .read_to_end(&mut buf)
-            .await
-            .map_err(|e| CloudError::Network(format!("read {key}: {e}")))?;
+        stream.read_to_end(&mut buf).await.map_err(|e| CloudError::Network(format!("read {key}: {e}")))?;
         Ok(Some(buf))
     }
 
@@ -218,7 +210,8 @@ impl Catalog {
     /// `get_wal_paths`: WAL name (without compression suffix) -> object key.
     pub async fn wal_paths(&mut self) -> Result<&BTreeMap<String, String>> {
         if self.wal_paths.is_none() {
-            let keys: Vec<String> = self.store.list(&format!("{}/", self.wal_prefix), None).await?.into_iter().map(|e| e.key).collect();
+            let keys: Vec<String> =
+                self.store.list(&format!("{}/", self.wal_prefix), None).await?.into_iter().map(|e| e.key).collect();
             self.wal_paths = Some(wal_paths_from_listing(&keys));
         }
         Ok(self.wal_paths.as_ref().unwrap())
@@ -246,7 +239,8 @@ impl Catalog {
     }
 
     async fn populate_annotation_cache(&mut self) -> Result<()> {
-        let keys: Vec<String> = self.store.list(&format!("{}/", self.prefix), None).await?.into_iter().map(|e| e.key).collect();
+        let keys: Vec<String> =
+            self.store.list(&format!("{}/", self.prefix), None).await?.into_iter().map(|e| e.key).collect();
         self.annotations = Some(annotation_cache_from_listing(&keys));
         Ok(())
     }
@@ -289,12 +283,8 @@ pub fn backup_files_from_listing(
         keys: Vec<BackupKey>,
         main_found: bool,
     }
-    let mut slots = vec![Slot {
-        name: "data".into(),
-        base: join(&[source_dir, "data"]),
-        keys: vec![],
-        main_found: false,
-    }];
+    let mut slots =
+        vec![Slot { name: "data".into(), base: join(&[source_dir, "data"]), keys: vec![], main_found: false }];
     let tablespaces = info.tablespaces().map_err(|e| CatalogError::Other(e.to_string()))?;
     for t in tablespaces.into_iter().flatten() {
         slots.push(Slot {
@@ -320,11 +310,7 @@ pub fn backup_files_from_listing(
             }
             // A suffix starting with `_` is an additional part, otherwise it is the main file.
             let is_part = suffix.starts_with('_');
-            let ext = if is_part {
-                suffix.split_once('.').map_or(suffix, |(_, e)| e)
-            } else {
-                &suffix[1..]
-            };
+            let ext = if is_part { suffix.split_once('.').map_or(suffix, |(_, e)| e) } else { &suffix[1..] };
             let compression = match ext {
                 "tar" => Ok(Compression::None),
                 "tar.gz" => Ok(Compression::Gzip),
@@ -347,11 +333,7 @@ pub fn backup_files_from_listing(
                 slot.keys.insert(0, entry);
                 slot.main_found = true;
             }
-            log::info(&format!(
-                "Found file from backup '{}' of server '{}': {item}",
-                info.backup_id(),
-                server
-            ));
+            log::info(&format!("Found file from backup '{}' of server '{}': {item}", info.backup_id(), server));
             break;
         }
     }
@@ -368,12 +350,7 @@ pub fn backup_files_from_listing(
             }
         }
     }
-    Ok(BackupFiles {
-        data: slots
-            .into_iter()
-            .map(|s| (s.name, s.keys))
-            .collect(),
-    })
+    Ok(BackupFiles { data: slots.into_iter().map(|s| (s.name, s.keys)).collect() })
 }
 
 /// `get_wal_paths` on the recursive listing of `<path>/<server>/wals/`.
@@ -411,7 +388,8 @@ pub fn annotation_cache_from_listing(keys: &[String]) -> HashSet<(String, String
 pub fn annotation_first_line(key: &str, bytes: &[u8]) -> Result<String> {
     // `readline()`: up to and including the first newline
     let end = bytes.iter().position(|b| *b == b'\n').map_or(bytes.len(), |i| i + 1);
-    String::from_utf8(bytes[..end].to_vec()).map_err(|e| CatalogError::Other(format!("annotation {key} is not UTF-8: {e}")))
+    String::from_utf8(bytes[..end].to_vec())
+        .map_err(|e| CatalogError::Other(format!("annotation {key} is not UTF-8: {e}")))
 }
 
 /// `parse_backup_id` on a loaded backup list.
@@ -421,31 +399,23 @@ pub fn resolve_in(backups: &BTreeMap<String, BackupInfo>, server: &str, id_or_na
     }
     if !backups.is_empty() {
         let found = match id_or_name {
-            "last" | "latest" => backups
-                .iter()
-                .rev()
-                .find(|(_, b)| b.status() != Some(STATUS_STARTED))
-                .map(|(id, _)| id.clone()),
-            "first" | "oldest" => backups
-                .iter()
-                .find(|(_, b)| b.status() != Some(STATUS_STARTED))
-                .map(|(id, _)| id.clone()),
-            "last-failed" => backups
-                .iter()
-                .rev()
-                .find(|(_, b)| b.status() == Some(STATUS_FAILED))
-                .map(|(id, _)| id.clone()),
+            "last" | "latest" => {
+                backups.iter().rev().find(|(_, b)| b.status() != Some(STATUS_STARTED)).map(|(id, _)| id.clone())
+            }
+            "first" | "oldest" => {
+                backups.iter().find(|(_, b)| b.status() != Some(STATUS_STARTED)).map(|(id, _)| id.clone())
+            }
+            "last-failed" => {
+                backups.iter().rev().find(|(_, b)| b.status() == Some(STATUS_FAILED)).map(|(id, _)| id.clone())
+            }
             _ => None,
         };
         if let Some(id) = found {
             return Ok(id);
         }
     }
-    let matching: Vec<&str> = backups
-        .values()
-        .filter(|b| b.backup_name() == Some(id_or_name))
-        .map(|b| b.backup_id())
-        .collect();
+    let matching: Vec<&str> =
+        backups.values().filter(|b| b.backup_name() == Some(id_or_name)).map(|b| b.backup_id()).collect();
     match matching.as_slice() {
         [] => Err(CatalogError::Other(format!("Unknown backup '{id_or_name}' for server '{server}'"))),
         [one] => Ok(one.to_string()),

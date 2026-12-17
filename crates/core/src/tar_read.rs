@@ -34,20 +34,14 @@ fn invalid(msg: String) -> io::Error {
 /// Split a member name into normal components; reject absolute names and `..`.
 fn sanitize(raw: &[u8]) -> io::Result<Vec<Vec<u8>>> {
     if raw.first() == Some(&b'/') {
-        return Err(invalid(format!(
-            "refusing to extract absolute path {}",
-            String::from_utf8_lossy(raw)
-        )));
+        return Err(invalid(format!("refusing to extract absolute path {}", String::from_utf8_lossy(raw))));
     }
     let mut out = Vec::new();
     for c in raw.split(|&b| b == b'/') {
         match c {
             b"" | b"." => {}
             b".." => {
-                return Err(invalid(format!(
-                    "refusing to extract path with '..': {}",
-                    String::from_utf8_lossy(raw)
-                )))
+                return Err(invalid(format!("refusing to extract path with '..': {}", String::from_utf8_lossy(raw))))
             }
             _ => out.push(c.to_vec()),
         }
@@ -78,12 +72,7 @@ fn prepare_dirs(root: &Path, comps: &[Vec<u8>]) -> io::Result<PathBuf> {
             Err(e) => return Err(e),
             Ok(m) if m.is_dir() => {}
             Ok(m) if m.file_type().is_symlink() => check_inside(root, &cur, true)?,
-            Ok(_) => {
-                return Err(invalid(format!(
-                    "{} exists and is not a directory",
-                    cur.display()
-                )))
-            }
+            Ok(_) => return Err(invalid(format!("{} exists and is not a directory", cur.display()))),
         }
     }
     Ok(cur)
@@ -93,10 +82,7 @@ fn prepare_dirs(root: &Path, comps: &[Vec<u8>]) -> io::Result<PathBuf> {
 fn check_inside(root: &Path, p: &Path, dir: bool) -> io::Result<()> {
     let c = fs::canonicalize(p)?;
     if !c.starts_with(root) {
-        return Err(invalid(format!(
-            "refusing to write outside the destination through {}",
-            p.display()
-        )));
+        return Err(invalid(format!("refusing to write outside the destination through {}", p.display())));
     }
     if dir && !c.is_dir() {
         return Err(invalid(format!("{} is not a directory", p.display())));
@@ -110,10 +96,7 @@ fn clear_slot(p: &Path) -> io::Result<()> {
     match fs::symlink_metadata(p) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
-        Ok(m) if m.is_dir() => Err(invalid(format!(
-            "{} exists and is a directory",
-            p.display()
-        ))),
+        Ok(m) if m.is_dir() => Err(invalid(format!("{} exists and is a directory", p.display()))),
         Ok(_) => fs::remove_file(p),
     }
 }
@@ -148,38 +131,19 @@ fn parse_pax_time(v: &[u8]) -> Option<Times> {
     if !neg {
         Some(Times { sec: whole, nsec })
     } else if nsec == 0 {
-        Some(Times {
-            sec: -whole,
-            nsec: 0,
-        })
+        Some(Times { sec: -whole, nsec: 0 })
     } else {
-        Some(Times {
-            sec: -whole - 1,
-            nsec: 1_000_000_000 - nsec,
-        })
+        Some(Times { sec: -whole - 1, nsec: 1_000_000_000 - nsec })
     }
 }
 
 fn set_times(p: &Path, t: &Times) -> io::Result<()> {
     let c = CString::new(p.as_os_str().as_bytes()).map_err(|e| invalid(e.to_string()))?;
     let ts = [
-        libc::timespec {
-            tv_sec: 0,
-            tv_nsec: libc::UTIME_OMIT,
-        },
-        libc::timespec {
-            tv_sec: t.sec as libc::time_t,
-            tv_nsec: t.nsec as _,
-        },
+        libc::timespec { tv_sec: 0, tv_nsec: libc::UTIME_OMIT },
+        libc::timespec { tv_sec: t.sec as libc::time_t, tv_nsec: t.nsec as _ },
     ];
-    let rc = unsafe {
-        libc::utimensat(
-            libc::AT_FDCWD,
-            c.as_ptr(),
-            ts.as_ptr(),
-            libc::AT_SYMLINK_NOFOLLOW,
-        )
-    };
+    let rc = unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), ts.as_ptr(), libc::AT_SYMLINK_NOFOLLOW) };
     if rc != 0 {
         return Err(io::Error::last_os_error());
     }
@@ -194,8 +158,7 @@ fn lookup_uid(name: &[u8]) -> Option<u32> {
     let mut buf = vec![0 as libc::c_char; 16 * 1024];
     let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
     let mut res: *mut libc::passwd = std::ptr::null_mut();
-    let rc =
-        unsafe { libc::getpwnam_r(c.as_ptr(), &mut pw, buf.as_mut_ptr(), buf.len(), &mut res) };
+    let rc = unsafe { libc::getpwnam_r(c.as_ptr(), &mut pw, buf.as_mut_ptr(), buf.len(), &mut res) };
     (rc == 0 && !res.is_null()).then_some(pw.pw_uid)
 }
 
@@ -207,8 +170,7 @@ fn lookup_gid(name: &[u8]) -> Option<u32> {
     let mut buf = vec![0 as libc::c_char; 16 * 1024];
     let mut gr: libc::group = unsafe { std::mem::zeroed() };
     let mut res: *mut libc::group = std::ptr::null_mut();
-    let rc =
-        unsafe { libc::getgrnam_r(c.as_ptr(), &mut gr, buf.as_mut_ptr(), buf.len(), &mut res) };
+    let rc = unsafe { libc::getgrnam_r(c.as_ptr(), &mut gr, buf.as_mut_ptr(), buf.len(), &mut res) };
     (rc == 0 && !res.is_null()).then_some(gr.gr_gid)
 }
 
@@ -241,20 +203,12 @@ pub fn extract<R: Read>(r: R, dst: &Path) -> io::Result<()> {
         }
         let raw = e.path_bytes().into_owned();
         let comps = sanitize(&raw)?;
-        let ctx = |err: io::Error| {
-            io::Error::new(
-                err.kind(),
-                format!("{}: {err}", String::from_utf8_lossy(&raw)),
-            )
-        };
+        let ctx = |err: io::Error| io::Error::new(err.kind(), format!("{}: {err}", String::from_utf8_lossy(&raw)));
 
         // metadata
         let h = e.header();
         let mode = h.mode().map_err(ctx)? & 0o7777;
-        let mut times = Times {
-            sec: h.mtime().map_err(ctx)? as i64,
-            nsec: 0,
-        };
+        let mut times = Times { sec: h.mtime().map_err(ctx)? as i64, nsec: 0 };
         let mut uid = h.uid().map_err(ctx)? as u32;
         let mut gid = h.gid().map_err(ctx)? as u32;
         let mut uname = h.username_bytes().map(|b| b.to_vec()).unwrap_or_default();
@@ -271,18 +225,12 @@ pub fn extract<R: Read>(r: R, dst: &Path) -> io::Result<()> {
                     b"uname" => uname = ext.value_bytes().to_vec(),
                     b"gname" => gname = ext.value_bytes().to_vec(),
                     b"uid" => {
-                        if let Some(v) = std::str::from_utf8(ext.value_bytes())
-                            .ok()
-                            .and_then(|s| s.parse().ok())
-                        {
+                        if let Some(v) = std::str::from_utf8(ext.value_bytes()).ok().and_then(|s| s.parse().ok()) {
                             uid = v
                         }
                     }
                     b"gid" => {
-                        if let Some(v) = std::str::from_utf8(ext.value_bytes())
-                            .ok()
-                            .and_then(|s| s.parse().ok())
-                        {
+                        if let Some(v) = std::str::from_utf8(ext.value_bytes()).ok().and_then(|s| s.parse().ok()) {
                             gid = v
                         }
                     }
@@ -290,26 +238,16 @@ pub fn extract<R: Read>(r: R, dst: &Path) -> io::Result<()> {
                 }
             }
         }
-        let owner = as_root.then(|| Owner {
-            uid: lookup_uid(&uname).unwrap_or(uid),
-            gid: lookup_gid(&gname).unwrap_or(gid),
-        });
+        let owner =
+            as_root.then(|| Owner { uid: lookup_uid(&uname).unwrap_or(uid), gid: lookup_gid(&gname).unwrap_or(gid) });
 
         if comps.is_empty() {
             // "./": the destination directory itself
             if et.is_dir() {
-                dirs.push(DirMeta {
-                    path: root.clone(),
-                    mode,
-                    times,
-                    owner,
-                });
+                dirs.push(DirMeta { path: root.clone(), mode, times, owner });
                 continue;
             }
-            return Err(invalid(format!(
-                "refusing to extract non-directory entry {}",
-                String::from_utf8_lossy(&raw)
-            )));
+            return Err(invalid(format!("refusing to extract non-directory entry {}", String::from_utf8_lossy(&raw))));
         }
         let parent = prepare_dirs(&root, &comps[..comps.len() - 1]).map_err(ctx)?;
         let target = parent.join(OsStr::from_bytes(comps.last().unwrap()));
@@ -317,14 +255,10 @@ pub fn extract<R: Read>(r: R, dst: &Path) -> io::Result<()> {
         match et {
             EntryType::Directory => {
                 match fs::symlink_metadata(&target) {
-                    Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                        fs::create_dir(&target).map_err(ctx)?
-                    }
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => fs::create_dir(&target).map_err(ctx)?,
                     Err(err) => return Err(ctx(err)),
                     Ok(m) if m.is_dir() => {}
-                    Ok(m) if m.file_type().is_symlink() => {
-                        check_inside(&root, &target, true).map_err(ctx)?
-                    }
+                    Ok(m) if m.file_type().is_symlink() => check_inside(&root, &target, true).map_err(ctx)?,
                     Ok(_) => return Err(ctx(invalid("exists and is not a directory".into()))),
                 }
                 // Record the canonical path: every component is then a real
@@ -332,16 +266,9 @@ pub fn extract<R: Read>(r: R, dst: &Path) -> io::Result<()> {
                 // later entry cannot swap a symlink in under this path.
                 let canon = fs::canonicalize(&target).map_err(ctx)?;
                 if !canon.starts_with(&root) {
-                    return Err(ctx(invalid(
-                        "directory resolves outside the destination".into(),
-                    )));
+                    return Err(ctx(invalid("directory resolves outside the destination".into())));
                 }
-                dirs.push(DirMeta {
-                    path: canon,
-                    mode,
-                    times,
-                    owner,
-                });
+                dirs.push(DirMeta { path: canon, mode, times, owner });
             }
             EntryType::Regular | EntryType::Continuous | EntryType::GNUSparse => {
                 clear_slot(&target).map_err(ctx)?;
@@ -356,27 +283,22 @@ pub fn extract<R: Read>(r: R, dst: &Path) -> io::Result<()> {
                 if let Some(o) = &owner {
                     std::os::unix::fs::fchown(&f, Some(o.uid), Some(o.gid)).map_err(ctx)?;
                 }
-                f.set_permissions(fs::Permissions::from_mode(mode))
-                    .map_err(ctx)?;
+                f.set_permissions(fs::Permissions::from_mode(mode)).map_err(ctx)?;
                 f.sync_all().ok();
                 drop(f);
                 set_times(&target, &times).map_err(ctx)?;
             }
             EntryType::Symlink => {
-                let link = e
-                    .link_name_bytes()
-                    .ok_or_else(|| ctx(invalid("symlink without target".into())))?
-                    .into_owned();
+                let link =
+                    e.link_name_bytes().ok_or_else(|| ctx(invalid("symlink without target".into())))?.into_owned();
                 clear_slot(&target).map_err(ctx)?;
                 std::os::unix::fs::symlink(OsStr::from_bytes(&link), &target).map_err(ctx)?;
                 apply_owner(&target, &owner).map_err(ctx)?;
                 set_times(&target, &times).map_err(ctx)?;
             }
             EntryType::Link => {
-                let link = e
-                    .link_name_bytes()
-                    .ok_or_else(|| ctx(invalid("hard link without target".into())))?
-                    .into_owned();
+                let link =
+                    e.link_name_bytes().ok_or_else(|| ctx(invalid("hard link without target".into())))?.into_owned();
                 let lcomps = sanitize(&link).map_err(ctx)?;
                 if lcomps.is_empty() {
                     return Err(ctx(invalid("hard link to the destination root".into())));
@@ -392,8 +314,7 @@ pub fn extract<R: Read>(r: R, dst: &Path) -> io::Result<()> {
             }
             EntryType::Fifo => {
                 clear_slot(&target).map_err(ctx)?;
-                let c = CString::new(target.as_os_str().as_bytes())
-                    .map_err(|err| ctx(invalid(err.to_string())))?;
+                let c = CString::new(target.as_os_str().as_bytes()).map_err(|err| ctx(invalid(err.to_string())))?;
                 if unsafe { libc::mkfifo(c.as_ptr(), 0o600) } != 0 {
                     return Err(ctx(io::Error::last_os_error()));
                 }
@@ -417,8 +338,7 @@ pub fn extract<R: Read>(r: R, dst: &Path) -> io::Result<()> {
         if !seen.insert(d.path.clone()) {
             continue;
         }
-        apply_dir_meta(d)
-            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", d.path.display())))?;
+        apply_dir_meta(d).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", d.path.display())))?;
     }
     Ok(())
 }
@@ -427,23 +347,14 @@ pub fn extract<R: Read>(r: R, dst: &Path) -> io::Result<()> {
 /// `O_NOFOLLOW | O_DIRECTORY`, so a symlink at the final component is never
 /// followed (fails with ELOOP/ENOTDIR instead).
 fn apply_dir_meta(d: &DirMeta) -> io::Result<()> {
-    let f = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
-        .open(&d.path)?;
+    let f = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY).open(&d.path)?;
     if let Some(o) = &d.owner {
         std::os::unix::fs::fchown(&f, Some(o.uid), Some(o.gid))?;
     }
     f.set_permissions(fs::Permissions::from_mode(d.mode))?;
     let ts = [
-        libc::timespec {
-            tv_sec: 0,
-            tv_nsec: libc::UTIME_OMIT,
-        },
-        libc::timespec {
-            tv_sec: d.times.sec as libc::time_t,
-            tv_nsec: d.times.nsec as _,
-        },
+        libc::timespec { tv_sec: 0, tv_nsec: libc::UTIME_OMIT },
+        libc::timespec { tv_sec: d.times.sec as libc::time_t, tv_nsec: d.times.nsec as _ },
     ];
     if unsafe { libc::futimens(std::os::unix::io::AsRawFd::as_raw_fd(&f), ts.as_ptr()) } != 0 {
         return Err(io::Error::last_os_error());
@@ -457,10 +368,7 @@ mod tests {
 
     #[test]
     fn sanitize_rules() {
-        assert_eq!(
-            sanitize(b"./a//b/").unwrap(),
-            vec![b"a".to_vec(), b"b".to_vec()]
-        );
+        assert_eq!(sanitize(b"./a//b/").unwrap(), vec![b"a".to_vec(), b"b".to_vec()]);
         assert!(sanitize(b"./").unwrap().is_empty());
         assert!(sanitize(b"/etc/passwd").is_err());
         assert!(sanitize(b"a/../../b").is_err());

@@ -55,19 +55,29 @@ pub(crate) fn check_tag(value: &str) -> Result<(String, String), String> {
 
 pub(crate) fn appended_tags(m: &ArgMatches, id: &str) -> Result<Vec<(String, String)>, String> {
     m.get_many::<String>(id)
-        .map(|vals| vals.filter(|v| !v.is_empty()).map(|v| check_tag(v).map_err(|e| format!("argument --{}: {e}", id.replace('_', "-")))).collect())
+        .map(|vals| {
+            vals.filter(|v| !v.is_empty())
+                .map(|v| check_tag(v).map_err(|e| format!("argument --{}: {e}", id.replace('_', "-"))))
+                .collect()
+        })
         .unwrap_or(Ok(vec![]))
 }
 
 /// Command line shared by the read-only catalog commands.
 pub(crate) fn catalog_command(name: &'static str, about: &'static str) -> Command {
-    add_cloud_args(Command::new(name).about(about)).arg(Arg::new("sse_customer_key").long("sse-customer-key").help(
-        "Path to a file containing the customer-provided encryption key (SSE-C) (not supported)",
-    ))
+    add_cloud_args(Command::new(name).about(about)).arg(
+        Arg::new("sse_customer_key")
+            .long("sse-customer-key")
+            .help("Path to a file containing the customer-provided encryption key (SSE-C) (not supported)"),
+    )
 }
 
 /// Parses argv (exit 3 on usage errors) and configures logging.
-pub(crate) fn parse(cmd: Command, name: &'static str, args: Vec<OsString>) -> Result<(clap::ArgMatches, CloudArgs), i32> {
+pub(crate) fn parse(
+    cmd: Command,
+    name: &'static str,
+    args: Vec<OsString>,
+) -> Result<(clap::ArgMatches, CloudArgs), i32> {
     let mut argv = vec![OsString::from(name)];
     argv.extend(args);
     let m = parse_args_or_exit(cmd, argv);

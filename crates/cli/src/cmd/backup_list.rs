@@ -36,11 +36,8 @@ pub fn run(args: Vec<OsString>) -> i32 {
             for (id, info) in &backups {
                 keeps.push(if info.status() == Some(STATUS_DONE) { catalog.keep_target(id).await? } else { None });
             }
-            let rows: Vec<ListRow> = backups
-                .values()
-                .zip(keeps)
-                .map(|(info, keep_target)| ListRow { info, keep_target })
-                .collect();
+            let rows: Vec<ListRow> =
+                backups.values().zip(keeps).map(|(info, keep_target)| ListRow { info, keep_target }).collect();
             print_out(&list_console(&rows).map_err(Abort::General)?);
         } else {
             print_out(&format!("{}\n", list_json(&backups)));

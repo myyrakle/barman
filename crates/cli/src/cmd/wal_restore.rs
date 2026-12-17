@@ -37,14 +37,23 @@ pub fn run(args: Vec<OsString>) -> i32 {
             .default_value(DEFAULT_SPOOL_DIR)
             .help("Specifies a spool directory for extra WAL files that are downloaded in parallel."),
     )
-    .arg(Arg::new("wal_name").value_name("WAL_NAME").help("The value of the '%f' keyword (according to 'restore_command')."))
-    .arg(Arg::new("wal_dest").value_name("WAL_DEST").help("The value of the '%p' keyword (according to 'restore_command')."));
+    .arg(
+        Arg::new("wal_name")
+            .value_name("WAL_NAME")
+            .help("The value of the '%f' keyword (according to 'restore_command')."),
+    )
+    .arg(
+        Arg::new("wal_dest")
+            .value_name("WAL_DEST")
+            .help("The value of the '%p' keyword (according to 'restore_command')."),
+    );
 
     let (m, ca) = match parse(cmd, NAME, args) {
         Ok(v) => v,
         Err(code) => return code,
     };
-    let (Some(wal_name), Some(wal_dest)) = (m.get_one::<String>("wal_name").cloned(), m.get_one::<String>("wal_dest").cloned())
+    let (Some(wal_name), Some(wal_dest)) =
+        (m.get_one::<String>("wal_name").cloned(), m.get_one::<String>("wal_dest").cloned())
     else {
         eprintln!("{NAME}: error: the following arguments are required: wal_name, wal_dest");
         return ExitCode::Cli.code();

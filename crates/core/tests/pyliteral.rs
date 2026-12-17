@@ -11,18 +11,12 @@ fn from_tagged(j: &J) -> PyValue {
             let (k, v) = m.iter().next().expect("tag");
             match k.as_str() {
                 "int" => PyValue::Int(v.as_str().unwrap().parse().expect("i64")),
-                "float" => PyValue::Float(f64::from_bits(
-                    u64::from_str_radix(v.as_str().unwrap(), 16).unwrap(),
-                )),
+                "float" => PyValue::Float(f64::from_bits(u64::from_str_radix(v.as_str().unwrap(), 16).unwrap())),
                 "str" => PyValue::Str(v.as_str().unwrap().to_string()),
                 "list" => PyValue::List(v.as_array().unwrap().iter().map(from_tagged).collect()),
                 "tuple" => PyValue::Tuple(v.as_array().unwrap().iter().map(from_tagged).collect()),
                 "dict" => PyValue::Dict(
-                    v.as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|p| (from_tagged(&p[0]), from_tagged(&p[1])))
-                        .collect(),
+                    v.as_array().unwrap().iter().map(|p| (from_tagged(&p[0]), from_tagged(&p[1]))).collect(),
                 ),
                 other => panic!("unknown tag {other}"),
             }
@@ -40,12 +34,9 @@ fn same(a: &PyValue, b: &PyValue) -> bool {
         (Int(x), Int(y)) => x == y,
         (Float(x), Float(y)) => x.to_bits() == y.to_bits(),
         (Str(x), Str(y)) => x == y,
-        (List(x), List(y)) | (Tuple(x), Tuple(y)) => {
-            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q))
-        }
+        (List(x), List(y)) | (Tuple(x), Tuple(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q)),
         (Dict(x), Dict(y)) => {
-            x.len() == y.len()
-                && x.iter().zip(y).all(|((k1, v1), (k2, v2))| same(k1, k2) && same(v1, v2))
+            x.len() == y.len() && x.iter().zip(y).all(|((k1, v1), (k2, v2))| same(k1, k2) && same(v1, v2))
         }
         _ => false,
     }

@@ -97,7 +97,18 @@ fn rust_backup_rust_restore_with_tablespace_remap() {
     let u = url(&prefix);
     ok(&rust(
         "barman-cloud-backup",
-        &["--user", "postgres", "--immediate-checkpoint", "--endpoint-url", ENDPOINT, "--zstd", "--max-archive-size", "2MB", &u, SERVER],
+        &[
+            "--user",
+            "postgres",
+            "--immediate-checkpoint",
+            "--endpoint-url",
+            ENDPOINT,
+            "--zstd",
+            "--max-archive-size",
+            "2MB",
+            &u,
+            SERVER,
+        ],
     ));
     let id = only_backup_id(&prefix);
     let keys: Vec<String> = list(&prefix).into_iter().map(|(k, _)| k).collect();
@@ -173,7 +184,8 @@ fn seed(prefix: &str, objects: Vec<(&str, Vec<u8>)>) {
         server_name: SERVER.into(),
         ..Default::default()
     };
-    let info = std::fs::read(format!("{}/tests/fixtures/catalog/{FIXTURE_ID}/backup.info", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let info = std::fs::read(format!("{}/tests/fixtures/catalog/{FIXTURE_ID}/backup.info", env!("CARGO_MANIFEST_DIR")))
+        .unwrap();
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
         let store = Store::new(&args, 1).await.unwrap();
@@ -190,11 +202,25 @@ fn synthetic_objects() -> Vec<(&'static str, Vec<u8>)> {
     vec![
         (
             "data.tar.gz",
-            gz(&tar_of(&[("PG_VERSION", b"17\n"), ("global/pg_control", b"control")], &["global", "pg_tblspc", "base", "base/1"], &[])),
+            gz(&tar_of(
+                &[("PG_VERSION", b"17\n"), ("global/pg_control", b"control")],
+                &["global", "pg_tblspc", "base", "base/1"],
+                &[],
+            )),
         ),
-        ("data_0001.tar.gz", gz(&tar_of(&[("base/1/16384", &big), ("backup_label", b"label")], &["base/1"], &[("base/1/lnk", "16384")]))),
+        (
+            "data_0001.tar.gz",
+            gz(&tar_of(&[("base/1/16384", &big), ("backup_label", b"label")], &["base/1"], &[("base/1/lnk", "16384")])),
+        ),
         ("16390.tar", tar_of(&[("PG_17_202406281/1/16500", b"ts1")], &["PG_17_202406281", "PG_17_202406281/1"], &[])),
-        ("16391.tar.zst", zstd::encode_all(&tar_of(&[("PG_17_202406281/1/16600", &big[..100_000])], &["PG_17_202406281"], &[])[..], 3).unwrap()),
+        (
+            "16391.tar.zst",
+            zstd::encode_all(
+                &tar_of(&[("PG_17_202406281/1/16600", &big[..100_000])], &["PG_17_202406281"], &[])[..],
+                3,
+            )
+            .unwrap(),
+        ),
     ]
 }
 
@@ -280,7 +306,11 @@ fn restore_into_nonempty_dir_fails() {
     let p = python("barman-cloud-restore", &restore_args(&u, &dest2, &ts1, &ts2));
     assert_eq!(code(&r), code(&p), "rust: {}\npython: {}", text(&r), text(&p));
     assert_eq!(code(&r), 1);
-    assert!(text(&r).contains(&format!("Destination {} already exists and it is not empty", d.p("t2"))), "{}", text(&r));
+    assert!(
+        text(&r).contains(&format!("Destination {} already exists and it is not empty", d.p("t2"))),
+        "{}",
+        text(&r)
+    );
     assert!(!exec(&["test", "-e", &dest2]).status.success(), "nothing restored");
 }
 
@@ -301,7 +331,11 @@ fn unsupported_compression_fails_before_writing() {
         let ts1 = format!("tbs1:{}", d.p(&format!("{who}/t1")));
         let ts2 = format!("tbs 2:{}", d.p(&format!("{who}/t2")));
         let a = restore_args(&u, &dest, &ts1, &ts2);
-        if who == "rust" { rust("barman-cloud-restore", &a) } else { python("barman-cloud-restore", &a) }
+        if who == "rust" {
+            rust("barman-cloud-restore", &a)
+        } else {
+            python("barman-cloud-restore", &a)
+        }
     };
     let r = run("rust");
     let p = run("python");

@@ -124,27 +124,18 @@ fn code(o: &Output) -> i32 {
 
 /// `ERROR: ...` message of the last stderr line that has one (timestamp/pid stripped).
 fn error_message(o: &Output) -> Option<String> {
-    String::from_utf8_lossy(&o.stderr)
-        .lines()
-        .rev()
-        .find_map(|l| l.find("ERROR: ").map(|i| l[i..].to_string()))
+    String::from_utf8_lossy(&o.stderr).lines().rev().find_map(|l| l.find("ERROR: ").map(|i| l[i..].to_string()))
 }
 
 fn same_output(what: &str, r: &Output, p: &Output) {
     assert_eq!(code(r), code(p), "{what}: exit code (rust stderr: {})", String::from_utf8_lossy(&r.stderr));
-    assert_eq!(
-        String::from_utf8_lossy(&r.stdout),
-        String::from_utf8_lossy(&p.stdout),
-        "{what}: stdout differs"
-    );
+    assert_eq!(String::from_utf8_lossy(&r.stdout), String::from_utf8_lossy(&p.stdout), "{what}: stdout differs");
     assert_eq!(r.stdout, p.stdout, "{what}: stdout bytes differ");
 }
 
 fn backup_ids() -> Vec<String> {
-    let mut ids: Vec<String> = std::fs::read_dir(fixtures())
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
+    let mut ids: Vec<String> =
+        std::fs::read_dir(fixtures()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     ids.sort();
     ids
 }
@@ -193,10 +184,8 @@ fn show_equals_python() {
     rt.block_on(seed(&env, &prefix));
     let u = url(&env, &prefix);
 
-    let mut refs: Vec<String> = ["nightly", "latest", "last", "first", "oldest", "last-failed"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let mut refs: Vec<String> =
+        ["nightly", "latest", "last", "first", "oldest", "last-failed"].iter().map(|s| s.to_string()).collect();
     refs.extend(backup_ids());
     refs.push("야간 백업 \u{1F600} \"q\"".into());
     for r in &refs {
@@ -211,7 +200,9 @@ fn show_equals_python() {
         }
     }
     // the three cases of the task: name, latest, real id
-    let args = |r: &'static str| ["--endpoint-url", env.endpoint.as_str(), u.as_str(), SERVER, r, "--format", "json"].map(String::from);
+    let args = |r: &'static str| {
+        ["--endpoint-url", env.endpoint.as_str(), u.as_str(), SERVER, r, "--format", "json"].map(String::from)
+    };
     for r in ["nightly", "latest", "20261217T180001"] {
         let a = args(r);
         let a: Vec<&str> = a.iter().map(String::as_str).collect();
@@ -241,25 +232,66 @@ fn show_missing_backup_exit_code_matches_python() {
         ("no backup.info dir", "20261210T000000"),
         ("unreadable backup.info", "20261209T000000"),
     ] {
-        cases.push((what, vec!["--endpoint-url".into(), ep.into(), u.clone(), SERVER.into(), id.into(), "--format".into(), "json".into()]));
+        cases.push((
+            what,
+            vec![
+                "--endpoint-url".into(),
+                ep.into(),
+                u.clone(),
+                SERVER.into(),
+                id.into(),
+                "--format".into(),
+                "json".into(),
+            ],
+        ));
     }
     cases.push((
         "missing bucket",
-        vec!["--endpoint-url".into(), ep.into(), format!("s3://no-such-bucket-{}/p", uniq("b")), SERVER.into(), "latest".into(), "--format".into(), "json".into()],
+        vec![
+            "--endpoint-url".into(),
+            ep.into(),
+            format!("s3://no-such-bucket-{}/p", uniq("b")),
+            SERVER.into(),
+            "latest".into(),
+            "--format".into(),
+            "json".into(),
+        ],
     ));
     cases.push((
         "unreachable endpoint",
-        vec!["--endpoint-url".into(), "http://127.0.0.1:1".into(), u.clone(), SERVER.into(), "20261217T180001".into(), "--format".into(), "json".into()],
+        vec![
+            "--endpoint-url".into(),
+            "http://127.0.0.1:1".into(),
+            u.clone(),
+            SERVER.into(),
+            "20261217T180001".into(),
+            "--format".into(),
+            "json".into(),
+        ],
     ));
     cases.push((
         "empty server",
-        vec!["--endpoint-url".into(), ep.into(), u.clone(), "other".into(), "latest".into(), "--format".into(), "json".into()],
+        vec![
+            "--endpoint-url".into(),
+            ep.into(),
+            u.clone(),
+            "other".into(),
+            "latest".into(),
+            "--format".into(),
+            "json".into(),
+        ],
     ));
     for (what, args) in &cases {
         let a: Vec<&str> = args.iter().map(String::as_str).collect();
         let r = rust("barman-cloud-backup-show", &a);
         let p = python("barman-cloud-backup-show", &a);
-        assert_eq!(code(&r), code(&p), "{what}: exit code; rust: {:?} python: {:?}", error_message(&r), error_message(&p));
+        assert_eq!(
+            code(&r),
+            code(&p),
+            "{what}: exit code; rust: {:?} python: {:?}",
+            error_message(&r),
+            error_message(&p)
+        );
         assert_eq!(r.stdout, p.stdout, "{what}: stdout");
         println!("{what}: exit {} | {:?}", code(&r), error_message(&r));
     }
@@ -290,7 +322,9 @@ fn show_missing_backup_exit_code_matches_python() {
     // --test: ok / missing bucket / unreachable
     for (what, cmd) in [("list", "barman-cloud-backup-list"), ("show", "barman-cloud-backup-show")] {
         let extra: Vec<&str> = if what == "show" { vec!["latest"] } else { vec![] };
-        for (case, ep2, u2) in [("ok", ep, u.clone()), ("no bucket", ep, nb.clone()), ("unreachable", "http://127.0.0.1:1", u.clone())] {
+        for (case, ep2, u2) in
+            [("ok", ep, u.clone()), ("no bucket", ep, nb.clone()), ("unreachable", "http://127.0.0.1:1", u.clone())]
+        {
             let mut a = vec!["--test", "--endpoint-url", ep2, u2.as_str(), SERVER];
             a.extend(&extra);
             let (r, p) = (rust(cmd, &a), python(cmd, &a));
@@ -329,7 +363,18 @@ fn catalog_matches_python() {
     let store = rt.block_on(seed(&env, &prefix));
     let u = url(&env, &prefix);
 
-    let names = ["latest", "last", "first", "oldest", "last-failed", "nightly", "dup", "nope", "20261217T180001", "20200101T000000"];
+    let names = [
+        "latest",
+        "last",
+        "first",
+        "oldest",
+        "last-failed",
+        "nightly",
+        "dup",
+        "nope",
+        "20261217T180001",
+        "20200101T000000",
+    ];
     let script = common::oracle_script("catalog_dump.py");
     let mut args: Vec<&str> = vec![script.as_str(), env.endpoint.as_str(), u.as_str(), SERVER];
     args.extend(names);
@@ -388,7 +433,10 @@ fn catalog_matches_python() {
     assert!(f["data"]["keys"][0].as_str().unwrap().ends_with("data.tar.gz"));
     assert_eq!(f["16500"]["compression"], "lz4");
     assert_eq!(f["16500"]["keys"].as_array().unwrap().len(), 2);
-    assert_eq!(got["wals"]["000000010000000000000006"], format!("{prefix}/srv/wals/0000000100000000/000000010000000000000006.gz"));
+    assert_eq!(
+        got["wals"]["000000010000000000000006"],
+        format!("{prefix}/srv/wals/0000000100000000/000000010000000000000006.gz")
+    );
 }
 
 #[test]

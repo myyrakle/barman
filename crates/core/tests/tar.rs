@@ -41,26 +41,10 @@ fn chmod(p: &Path, mode: u32) {
 fn set_mtime(p: &Path, sec: i64, nsec: i64) {
     let c = std::ffi::CString::new(p.as_os_str().as_bytes()).unwrap();
     let ts = [
-        libc::timespec {
-            tv_sec: 0,
-            tv_nsec: libc::UTIME_OMIT,
-        },
-        libc::timespec {
-            tv_sec: sec as _,
-            tv_nsec: nsec as _,
-        },
+        libc::timespec { tv_sec: 0, tv_nsec: libc::UTIME_OMIT },
+        libc::timespec { tv_sec: sec as _, tv_nsec: nsec as _ },
     ];
-    assert_eq!(
-        unsafe {
-            libc::utimensat(
-                libc::AT_FDCWD,
-                c.as_ptr(),
-                ts.as_ptr(),
-                libc::AT_SYMLINK_NOFOLLOW,
-            )
-        },
-        0
-    );
+    assert_eq!(unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), ts.as_ptr(), libc::AT_SYMLINK_NOFOLLOW,) }, 0);
 }
 
 fn long_rel() -> String {
@@ -82,11 +66,7 @@ fn pgdata_tree(root: &Path, outside: &Path) {
     put(root, "global/1260", &[1u8; 8192]);
     put(root, "global/pg_internal.init", b"init");
     put(root, "pg_wal/000000010000000000000001", &[0u8; 1000]);
-    put(
-        root,
-        "pg_wal/archive_status/000000010000000000000001.done",
-        b"",
-    );
+    put(root, "pg_wal/archive_status/000000010000000000000001.done", b"");
     put(root, "pg_xlog/x", b"");
     put(root, "pg_log/postgresql.log", b"log");
     put(root, "log/postgresql.log", b"log");
@@ -145,10 +125,7 @@ fn rows(tar: &[u8]) -> Vec<Row> {
             uid: h.uid().unwrap(),
             gid: h.gid().unwrap(),
             mtime: h.mtime().unwrap(),
-            link: e
-                .link_name_bytes()
-                .map(|c| c.into_owned())
-                .unwrap_or_default(),
+            link: e.link_name_bytes().map(|c| c.into_owned()).unwrap_or_default(),
             uname: h.username_bytes().unwrap_or_default().to_vec(),
             gname: h.groupname_bytes().unwrap_or_default().to_vec(),
             data,
@@ -197,9 +174,7 @@ fn sorted(mut v: Vec<Row>) -> Vec<Row> {
 }
 
 fn names(v: &[Row]) -> BTreeSet<String> {
-    v.iter()
-        .map(|r| String::from_utf8_lossy(&r.name).into_owned())
-        .collect()
+    v.iter().map(|r| String::from_utf8_lossy(&r.name).into_owned()).collect()
 }
 
 #[test]
@@ -221,16 +196,9 @@ fn excludes_match_python() {
     assert_eq!(rust, py);
     // sanity on the set itself
     let n = names(&rust);
-    for want in [
-        "./",
-        "./PG_VERSION",
-        "pg_wal/",
-        "pg_replslot/",
-        "base/1/123",
-        "base/1/t3_456",
-        "./link_to_file",
-        "./dangling",
-    ] {
+    for want in
+        ["./", "./PG_VERSION", "pg_wal/", "pg_replslot/", "base/1/123", "base/1/t3_456", "./link_to_file", "./dangling"]
+    {
         assert!(n.contains(want), "missing {want}: {n:?}");
     }
     for unwanted in [
@@ -270,12 +238,7 @@ fn tar_truncated_file_padded() {
     let data: Vec<u8> = (0..(1u32 << 20)).map(|i| (i % 251) as u8 + 1).collect();
     let p = put(&d, "rel", &data);
     // stat says 1 MiB; the file shrinks to 100 KiB before it is read
-    fs::OpenOptions::new()
-        .write(true)
-        .open(&p)
-        .unwrap()
-        .set_len(100 << 10)
-        .unwrap();
+    fs::OpenOptions::new().write(true).open(&p).unwrap().set_len(100 << 10).unwrap();
     put(&d, "after", b"next entry");
     let mut t = TarStream::new(Vec::new());
     t.add_file_with_size(&p, "base/1/rel", 1 << 20).unwrap();
@@ -314,10 +277,7 @@ fn tar_vanished_file_skipped() {
     }));
     t.add_dir_tree(&d, "", &[], None).unwrap();
     let r = rows(&t.finish().unwrap());
-    assert_eq!(
-        names(&r),
-        ["./", "./b"].iter().map(|s| s.to_string()).collect()
-    );
+    assert_eq!(names(&r), ["./", "./b"].iter().map(|s| s.to_string()).collect());
 
     // a missing tree is not an error either (os.walk yields nothing)
     let mut t = TarStream::new(Vec::new());
@@ -334,19 +294,11 @@ fn format_tree(root: &Path) {
     put(root, &long_rel(), &[9u8; 777]);
     put(root, "base/한글/파일.dat", "비 ASCII".as_bytes());
     put(root, "base/1/empty", b"");
-    put(
-        root,
-        "base/1/big",
-        &(0..200_000u32).map(|i| (i * 7) as u8).collect::<Vec<_>>(),
-    );
+    put(root, "base/1/big", &(0..200_000u32).map(|i| (i * 7) as u8).collect::<Vec<_>>());
     fs::create_dir_all(root.join("pg_notify")).unwrap();
     put(root, "ro/file", b"read only dir content");
     symlink("PG_VERSION", root.join("ln")).unwrap();
-    symlink(
-        format!("../{}", "x".repeat(120)),
-        root.join("base/longlink"),
-    )
-    .unwrap();
+    symlink(format!("../{}", "x".repeat(120)), root.join("base/longlink")).unwrap();
     chmod(&root.join("PG_VERSION"), 0o600);
     chmod(&root.join("base/1/big"), 0o640);
     chmod(&root.join("ro/file"), 0o400);
@@ -390,25 +342,14 @@ fn snapshot(root: &Path) -> Vec<(PathBuf, Node)> {
         .map(|p| {
             let m = fs::symlink_metadata(&p).unwrap();
             let (kind, data) = if m.file_type().is_symlink() {
-                (
-                    "link",
-                    fs::read_link(&p).unwrap().as_os_str().as_bytes().to_vec(),
-                )
+                ("link", fs::read_link(&p).unwrap().as_os_str().as_bytes().to_vec())
             } else if m.is_dir() {
                 ("dir", Vec::new())
             } else {
                 ("file", fs::read(&p).unwrap())
             };
             let mode = if kind == "link" { 0 } else { m.mode() & 0o7777 };
-            (
-                p.strip_prefix(root).unwrap().to_path_buf(),
-                Node {
-                    kind,
-                    mode,
-                    mtime: m.mtime(),
-                    data,
-                },
-            )
+            (p.strip_prefix(root).unwrap().to_path_buf(), Node { kind, mode, mtime: m.mtime(), data })
         })
         .collect();
     v.sort_by(|a, b| a.0.cmp(&b.0));
@@ -440,32 +381,15 @@ fn python_tarfile_reads_rust_tar() {
     format_tree(&root);
     let mut t = TarStream::new(Vec::new());
     t.add_dir_tree(&root, "", &[], None).unwrap();
-    t.add_bytes(
-        "backup_label",
-        b"START WAL LOCATION: 0/2000028\n",
-        0o644,
-        0,
-        20,
-    )
-    .unwrap();
+    t.add_bytes("backup_label", b"START WAL LOCATION: 0/2000028\n", 0o644, 0, 20).unwrap();
     let tarball = t.finish().unwrap();
     let path = root.with_extension("tar");
     fs::write(&path, &tarball).unwrap();
 
-    let o = common::oracle(
-        "python",
-        &[
-            &common::oracle_script("tar_walk.py"),
-            "read",
-            path.to_str().unwrap(),
-        ],
-    );
+    let o = common::oracle("python", &[&common::oracle_script("tar_walk.py"), "read", path.to_str().unwrap()]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    let py: Vec<serde_json::Value> = String::from_utf8(o.stdout)
-        .unwrap()
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
+    let py: Vec<serde_json::Value> =
+        String::from_utf8(o.stdout).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     let rs = rows(&tarball);
     assert_eq!(py.len(), rs.len());
     let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
@@ -509,12 +433,7 @@ fn sha256_hex(d: &[u8]) -> String {
             c.wait_with_output()
         })
         .unwrap();
-    String::from_utf8(o.stdout)
-        .unwrap()
-        .split_whitespace()
-        .next()
-        .unwrap()
-        .to_string()
+    String::from_utf8(o.stdout).unwrap().split_whitespace().next().unwrap().to_string()
 }
 
 #[test]
@@ -562,20 +481,12 @@ fn extract_rejects_escapes() {
     let outside = base.join("outside");
     fs::create_dir_all(&outside).unwrap();
 
-    let e = extract(
-        &archive(&[raw_member(b"../evil", b'0', b"", b"x")])[..],
-        &dst,
-    )
-    .unwrap_err();
+    let e = extract(&archive(&[raw_member(b"../evil", b'0', b"", b"x")])[..], &dst).unwrap_err();
     assert!(e.to_string().contains(".."), "{e}");
     assert!(!base.join("evil").exists());
 
     let abs = format!("{}/abs", outside.display());
-    assert!(extract(
-        &archive(&[raw_member(abs.as_bytes(), b'0', b"", b"x")])[..],
-        &dst
-    )
-    .is_err());
+    assert!(extract(&archive(&[raw_member(abs.as_bytes(), b'0', b"", b"x")])[..], &dst).is_err());
     assert!(!outside.join("abs").exists());
 
     // write through a symlink pointing outside
@@ -637,10 +548,7 @@ fn extract_restores_subsecond_mtime() {
     let dst = tmpdir("ns-dst");
     extract(&t.finish().unwrap()[..], &dst).unwrap();
     let m = fs::metadata(dst.join("f")).unwrap();
-    assert_eq!(
-        m.modified().unwrap(),
-        UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789)
-    );
+    assert_eq!(m.modified().unwrap(), UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789));
     fs::remove_dir_all(&src).ok();
     fs::remove_dir_all(&dst).ok();
 }
@@ -684,16 +592,10 @@ fn extract_dir_meta_not_redirected_by_symlink_swap() {
         raw_member(b"alias", b'2', &out_link, b""),
     ]);
     let _ = extract(&ar[..], &base.join("d2"));
-    assert_eq!(
-        fs::metadata(outside.join("sub")).unwrap().mode() & 0o7777,
-        0o700
-    );
+    assert_eq!(fs::metadata(outside.join("sub")).unwrap().mode() & 0o7777, 0o700);
     assert_eq!(fs::metadata(&outside).unwrap().mode() & 0o7777, 0o700);
     // the mode landed on the real in-tree directory instead
-    assert_eq!(
-        fs::metadata(base.join("d2/real/sub")).unwrap().mode() & 0o7777,
-        0o777
-    );
+    assert_eq!(fs::metadata(base.join("d2/real/sub")).unwrap().mode() & 0o7777, 0o777);
     fs::remove_dir_all(&base).ok();
 }
 

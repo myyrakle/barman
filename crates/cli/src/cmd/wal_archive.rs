@@ -43,7 +43,11 @@ pub fn run(args: Vec<OsString>) -> i32 {
         "This script can be used in the `archive_command` of a PostgreSQL server to ship WAL files \
          to the Cloud. Currently AWS S3 is supported.",
     )
-    .arg(Arg::new("wal_path").value_name("WAL_PATH").help("the value of the '%p' keyword (according to 'archive_command')."));
+    .arg(
+        Arg::new("wal_path")
+            .value_name("WAL_PATH")
+            .help("the value of the '%p' keyword (according to 'archive_command')."),
+    );
     for (name, short, help) in COMPRESSIONS {
         let mut a = Arg::new(*name).long(*name).action(ArgAction::SetTrue).help(*help);
         if let Some(s) = short {
@@ -53,16 +57,35 @@ pub fn run(args: Vec<OsString>) -> i32 {
     }
     cmd = cmd
         .group(ArgGroup::new("compression").args(COMPRESSIONS.iter().map(|c| c.0)).multiple(false))
-        .arg(Arg::new("compression_level").long("compression-level")
-            .help("A compression level for the specified compression algorithm"))
-        .arg(Arg::new("tag").long("tag").action(ArgAction::Append).conflicts_with("tags")
-            .help("Tags to be added to archived WAL files in cloud storage"))
+        .arg(
+            Arg::new("compression_level")
+                .long("compression-level")
+                .help("A compression level for the specified compression algorithm"),
+        )
+        .arg(
+            Arg::new("tag")
+                .long("tag")
+                .action(ArgAction::Append)
+                .conflicts_with("tags")
+                .help("Tags to be added to archived WAL files in cloud storage"),
+        )
         .arg(tag_arg("history-tags", "Tags to be added to archived history files in cloud storage"))
-        .arg(Arg::new("history_tag").long("history-tag").action(ArgAction::Append).conflicts_with("history_tags")
-            .help("Tags to be added to archived history files in cloud storage"))
+        .arg(
+            Arg::new("history_tag")
+                .long("history-tag")
+                .action(ArgAction::Append)
+                .conflicts_with("history_tags")
+                .help("Tags to be added to archived history files in cloud storage"),
+        )
         .arg(Arg::new("kms_key_name").long("kms-key-name").help("GCS KMS key name (ignored for aws-s3)"))
-        .arg(Arg::new("encryption").short('e').long("encryption").value_name("ENCRYPTION")
-            .value_parser(["AES256", "aws:kms"]).help("S3 server-side encryption (not supported)"))
+        .arg(
+            Arg::new("encryption")
+                .short('e')
+                .long("encryption")
+                .value_name("ENCRYPTION")
+                .value_parser(["AES256", "aws:kms"])
+                .help("S3 server-side encryption (not supported)"),
+        )
         .arg(Arg::new("sse_kms_key_id").long("sse-kms-key-id").help("AWS KMS key ID (not supported)"))
         .arg(Arg::new("encryption_scope").long("encryption-scope").help("Azure encryption scope (ignored for aws-s3)"))
         .arg(Arg::new("max_block_size").long("max-block-size").help("Azure only (ignored for aws-s3)"))
@@ -89,7 +112,9 @@ pub fn run(args: Vec<OsString>) -> i32 {
         },
     };
     if m.get_one::<String>("encryption").is_some() || m.get_one::<String>("sse_kms_key_id").is_some() {
-        return cli_err("S3 server-side encryption options (-e/--encryption, --sse-kms-key-id) are not supported".into());
+        return cli_err(
+            "S3 server-side encryption options (-e/--encryption, --sse-kms-key-id) are not supported".into(),
+        );
     }
     match (appended_tags(&m, "tag"), appended_tags(&m, "history_tag")) {
         (Ok(t), Ok(h)) => {

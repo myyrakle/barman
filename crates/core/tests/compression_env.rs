@@ -14,4 +14,3 @@ fn invalid_env_values() {
     assert!(e.0.contains(ENV_ZSTD_LEVEL));
     std::env::remove_var(ENV_ZSTD_LEVEL);
 }
-

@@ -37,7 +37,10 @@ async fn multipart_parts_equal_size() {
     assert_eq!(stats.size, 21 * MIB as u64);
     assert_eq!(stats.parts.len(), 5);
     // sizes as reported by ListParts right before CompleteMultipartUpload
-    assert_eq!(stats.verified_part_sizes, vec![5 * MIB as u64, 5 * MIB as u64, 5 * MIB as u64, 5 * MIB as u64, MIB as u64]);
+    assert_eq!(
+        stats.verified_part_sizes,
+        vec![5 * MIB as u64, 5 * MIB as u64, 5 * MIB as u64, 5 * MIB as u64, MIB as u64]
+    );
     assert_eq!(s.head(&key).await.unwrap(), Some(21 * MIB as u64));
     let mut body = Vec::new();
     s.get_stream(&key).await.unwrap().read_to_end(&mut body).await.unwrap();
@@ -106,14 +109,7 @@ async fn part_failure_surfaces_from_later_write() {
     let key = format!("{prefix}/obj");
     let mut w = s.multipart(&key, 5 * MIB, &[]).await.unwrap();
     // Kill the upload out-of-band so every subsequent part fails.
-    s.client()
-        .abort_multipart_upload()
-        .bucket(&env.bucket)
-        .key(&key)
-        .upload_id(w.upload_id())
-        .send()
-        .await
-        .unwrap();
+    s.client().abort_multipart_upload().bucket(&env.bucket).key(&key).upload_id(w.upload_id()).send().await.unwrap();
     let chunk = vec![3u8; 5 * MIB];
     let mut err = None;
     for _ in 0..8 {

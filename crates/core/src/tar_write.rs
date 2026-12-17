@@ -191,9 +191,7 @@ impl<W: Write> TarStream<W> {
             let push_dirs = |stack: &mut Vec<(PathBuf, Vec<u8>)>, dirs: &[Vec<u8>]| {
                 for d in dirs.iter().rev() {
                     let p = dir.join(std::ffi::OsStr::from_bytes(d));
-                    let is_link = fs::symlink_metadata(&p)
-                        .map(|m| m.file_type().is_symlink())
-                        .unwrap_or(false);
+                    let is_link = fs::symlink_metadata(&p).map(|m| m.file_type().is_symlink()).unwrap_or(false);
                     if !is_link {
                         stack.push((p, child_rel(d)));
                     }
@@ -227,8 +225,7 @@ impl<W: Write> TarStream<W> {
     /// `CloudUploadController.add_file`: add one filesystem entry under
     /// `arcname` (not recursive). A missing `src` is an error here.
     pub fn add_file(&mut self, src: &Path, arcname: &str) -> io::Result<()> {
-        self.add_path(src, arcname.as_bytes(), None, false)
-            .map(|_| ())
+        self.add_path(src, arcname.as_bytes(), None, false).map(|_| ())
     }
 
     /// Like [`add_file`](Self::add_file) but uses `size` as the entry size
@@ -237,8 +234,7 @@ impl<W: Write> TarStream<W> {
     /// simulate a file truncated between stat and read, and for callers that
     /// already stat'ed the file.
     pub fn add_file_with_size(&mut self, src: &Path, arcname: &str, size: u64) -> io::Result<()> {
-        self.add_path(src, arcname.as_bytes(), Some(size), false)
-            .map(|_| ())
+        self.add_path(src, arcname.as_bytes(), Some(size), false).map(|_| ())
     }
 
     /// `CloudUploadController.add_fileobj`: an in-memory regular file with
@@ -246,14 +242,7 @@ impl<W: Write> TarStream<W> {
     /// `uid` argument is written to the gid field (so the uid it stores is
     /// always 0, gid is the `gid` argument); callers wanting byte-identical
     /// metadata pass `uid = 0`.
-    pub fn add_bytes(
-        &mut self,
-        arcname: &str,
-        data: &[u8],
-        mode: u32,
-        uid: u32,
-        gid: u32,
-    ) -> io::Result<()> {
+    pub fn add_bytes(&mut self, arcname: &str, data: &[u8], mode: u32, uid: u32, gid: u32) -> io::Result<()> {
         let meta = Meta {
             kind: Kind::Reg,
             mode,
@@ -308,13 +297,7 @@ impl<W: Write> TarStream<W> {
 
     /// `TarFile.add(src, arcname, recursive=False)`. Returns `Ok(false)` when
     /// the entry was skipped (vanished with `skip_enoent`, or a socket).
-    fn add_path(
-        &mut self,
-        src: &Path,
-        arcname: &[u8],
-        size: Option<u64>,
-        skip_enoent: bool,
-    ) -> io::Result<bool> {
+    fn add_path(&mut self, src: &Path, arcname: &[u8], size: Option<u64>, skip_enoent: bool) -> io::Result<bool> {
         let md = match fs::symlink_metadata(src) {
             Ok(m) => m,
             Err(e) if skip_enoent && is_enoent(&e) => return Ok(false),
@@ -338,12 +321,7 @@ impl<W: Write> TarStream<W> {
                 Err(e) if skip_enoent && is_enoent(&e) => return Ok(false),
                 Err(e) => return Err(with_path(e, src)),
             };
-            let meta = self.meta(
-                &md,
-                Kind::Symlink,
-                0,
-                target.as_os_str().as_bytes().to_vec(),
-            );
+            let meta = self.meta(&md, Kind::Symlink, 0, target.as_os_str().as_bytes().to_vec());
             self.write_header(&name, &meta)?;
             Ok(true)
         } else if ft.is_file() {
@@ -355,8 +333,7 @@ impl<W: Write> TarStream<W> {
             let size = size.unwrap_or(md.len());
             let meta = self.meta(&md, Kind::Reg, size, Vec::new());
             self.write_header(&name, &meta)?;
-            self.copy_padded(&mut f, size)
-                .map_err(|e| with_path(e, src))?;
+            self.copy_padded(&mut f, size).map_err(|e| with_path(e, src))?;
             self.pad(size)?;
             Ok(true)
         } else if ft.is_fifo() {
@@ -368,10 +345,7 @@ impl<W: Write> TarStream<W> {
         } else {
             Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                format!(
-                    "{}: device files are not supported in a backup",
-                    src.display()
-                ),
+                format!("{}: device files are not supported in a backup", src.display()),
             ))
         }
     }
@@ -418,16 +392,8 @@ impl<W: Write> TarStream<W> {
     fn meta(&mut self, md: &Metadata, kind: Kind, size: u64, linkname: Vec<u8>) -> Meta {
         let uid = md.uid();
         let gid = md.gid();
-        let uname = self
-            .unames
-            .entry(uid)
-            .or_insert_with(|| lookup_user(uid))
-            .clone();
-        let gname = self
-            .gnames
-            .entry(gid)
-            .or_insert_with(|| lookup_group(gid))
-            .clone();
+        let uname = self.unames.entry(uid).or_insert_with(|| lookup_user(uid)).clone();
+        let gname = self.gnames.entry(gid).or_insert_with(|| lookup_group(gid)).clone();
         Meta {
             kind,
             mode: md.mode(),
@@ -487,34 +453,13 @@ impl<W: Write> TarStream<W> {
 
         if !pax.is_empty() {
             let records = pax_records(&pax);
-            let h = ustar_block(
-                b"././@PaxHeader",
-                0,
-                0,
-                0,
-                records.len() as u64,
-                0,
-                b'x',
-                b"",
-                b"",
-                b"",
-            );
+            let h = ustar_block(b"././@PaxHeader", 0, 0, 0, records.len() as u64, 0, b'x', b"", b"", b"");
             self.w.write_all(&h)?;
             self.w.write_all(&records)?;
             self.pad(records.len() as u64)?;
         }
-        let h = ustar_block(
-            name,
-            m.mode & 0o7777,
-            uid,
-            gid,
-            size,
-            mtime,
-            m.kind.flag(),
-            &m.linkname,
-            &m.uname,
-            &m.gname,
-        );
+        let h =
+            ustar_block(name, m.mode & 0o7777, uid, gid, size, mtime, m.kind.flag(), &m.linkname, &m.uname, &m.gname);
         self.w.write_all(&h)
     }
 }
@@ -530,9 +475,7 @@ fn list_dir(dir: &Path) -> io::Result<Listing> {
         let ent = ent?;
         let name = ent.file_name().as_bytes().to_vec();
         let is_dir = match ent.file_type() {
-            Ok(t) if t.is_symlink() => fs::metadata(ent.path())
-                .map(|m| m.is_dir())
-                .unwrap_or(false),
+            Ok(t) if t.is_symlink() => fs::metadata(ent.path()).map(|m| m.is_dir()).unwrap_or(false),
             Ok(t) => t.is_dir(),
             Err(_) => false,
         };
@@ -566,9 +509,7 @@ fn join_arc(prefix: &str, rel: &[u8]) -> Vec<u8> {
 
 /// Number of Python `str` characters (UTF-8 scalars, one per undecodable byte).
 fn char_len(b: &[u8]) -> usize {
-    b.utf8_chunks()
-        .map(|c| c.valid().chars().count() + c.invalid().len())
-        .sum()
+    b.utf8_chunks().map(|c| c.valid().chars().count() + c.invalid().len()).sum()
 }
 
 /// Python `round(st_mtime)` (banker's rounding on .5, sub-second precision).
@@ -598,11 +539,7 @@ fn fmt_mtime(sec: i64, nsec: u32) -> String {
         (false, sec as u64, nsec)
     };
     let f = format!("{frac:09}");
-    format!(
-        "{}{whole}.{}",
-        if neg { "-" } else { "" },
-        f.trim_end_matches('0')
-    )
+    format!("{}{whole}.{}", if neg { "-" } else { "" }, f.trim_end_matches('0'))
 }
 
 /// PAX extended header payload (`_create_pax_generic_header`).
@@ -693,9 +630,7 @@ fn lookup_user(uid: u32) -> Vec<u8> {
     if rc != 0 || res.is_null() || pw.pw_name.is_null() {
         return Vec::new();
     }
-    unsafe { std::ffi::CStr::from_ptr(pw.pw_name) }
-        .to_bytes()
-        .to_vec()
+    unsafe { std::ffi::CStr::from_ptr(pw.pw_name) }.to_bytes().to_vec()
 }
 
 fn lookup_group(gid: u32) -> Vec<u8> {
@@ -706,9 +641,7 @@ fn lookup_group(gid: u32) -> Vec<u8> {
     if rc != 0 || res.is_null() || gr.gr_name.is_null() {
         return Vec::new();
     }
-    unsafe { std::ffi::CStr::from_ptr(gr.gr_name) }
-        .to_bytes()
-        .to_vec()
+    unsafe { std::ffi::CStr::from_ptr(gr.gr_name) }.to_bytes().to_vec()
 }
 
 #[cfg(test)]

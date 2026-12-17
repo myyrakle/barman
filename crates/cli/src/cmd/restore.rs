@@ -60,7 +60,9 @@ async fn auto_backup_id(catalog: &mut Catalog, t: &Targets) -> Result<Option<Str
                 "'current' is not a valid timeline keyword when recovering without a backup_id".into(),
             ))
         }
-        Some("latest") => return Err(Abort::General("--target-tli latest with backup_id 'auto' is not supported".into())),
+        Some("latest") => {
+            return Err(Abort::General("--target-tli latest with backup_id 'auto' is not supported".into()))
+        }
         Some(n) => Some(n.parse().map_err(|e| Abort::General(format!("{e}")))?),
     };
     let target_lsn = t.lsn.as_deref().map(parse_lsn).transpose().map_err(|e| Abort::General(e.to_string()))?;

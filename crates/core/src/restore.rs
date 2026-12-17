@@ -126,7 +126,12 @@ pub struct Plan {
 
 /// Computes the copy jobs and checks every target directory (exit 1 when
 /// one is not empty), like the first loop of `download_backup`.
-pub fn plan(info: &BackupInfo, files: &BackupFiles, dest: &str, tablespaces: &BTreeMap<String, String>) -> Result<Plan> {
+pub fn plan(
+    info: &BackupInfo,
+    files: &BackupFiles,
+    dest: &str,
+    tablespaces: &BTreeMap<String, String>,
+) -> Result<Plan> {
     let backup_tablespaces = info.tablespaces().map_err(general)?.unwrap_or_default();
     let is_whpg = info.whpg_dbid().map_err(general)?.is_some() && info.whpg_version().map_err(general)?.is_some();
     let mut copies = Vec::new();
@@ -135,10 +140,9 @@ pub fn plan(info: &BackupInfo, files: &BackupFiles, dest: &str, tablespaces: &BT
         let target_dir = if oid == "data" {
             PathBuf::from(dest)
         } else {
-            let t = backup_tablespaces
-                .iter()
-                .find(|t| t.oid.to_string() == *oid)
-                .ok_or_else(|| general(format!("The backup file oid '{oid}' must be present in backupinfo.tablespaces list")))?;
+            let t = backup_tablespaces.iter().find(|t| t.oid.to_string() == *oid).ok_or_else(|| {
+                general(format!("The backup file oid '{oid}' must be present in backupinfo.tablespaces list"))
+            })?;
             let target = match tablespaces.get(&t.name) {
                 Some(loc) => realpath(Path::new(loc)).to_string_lossy().into_owned(),
                 None => t.location.clone(),
@@ -203,7 +207,12 @@ impl Read for QueueReader {
                 Some(Ok(Msg::Data(b))) => self.cur = b,
                 Some(Ok(Msg::Done)) => self.eof = true,
                 Some(Err(e)) => return Err(e),
-                None => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "download stopped before the end of the object")),
+                None => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "download stopped before the end of the object",
+                    ))
+                }
             }
         }
         let n = buf.len().min(self.cur.len());
@@ -278,7 +287,8 @@ pub async fn execute(store: &Store, plan: &Plan) -> Result<()> {
         extract_object(store, &k.key, c, dir).await?;
     }
     for (link, target) in &plan.links {
-        std::os::unix::fs::symlink(target, link).map_err(|e| general(format!("{e}: '{target}' -> '{}'", link.display())))?;
+        std::os::unix::fs::symlink(target, link)
+            .map_err(|e| general(format!("{e}: '{target}' -> '{}'", link.display())))?;
     }
     // If pg_wal was not restored from the archives (it was a symlink), recreate it.
     if !plan.wal_dir.exists() {
@@ -306,7 +316,10 @@ mod tests {
     fn files() -> BackupFiles {
         BackupFiles {
             data: vec![
-                ("data".into(), vec![key("p/data.tar.gz", Compression::Gzip), key("p/data_0001.tar.gz", Compression::Gzip)]),
+                (
+                    "data".into(),
+                    vec![key("p/data.tar.gz", Compression::Gzip), key("p/data_0001.tar.gz", Compression::Gzip)],
+                ),
                 ("16390".into(), vec![key("p/16390.tar", Compression::None)]),
                 ("16391".into(), vec![key("p/16391.tar.zst", Compression::Zstd)]),
             ],
@@ -348,7 +361,10 @@ mod tests {
         assert_eq!(
             p.links,
             vec![
-                (PathBuf::from(format!("{}/pg_tblspc/16390", dest.display())), t.join("tbs1-new").to_string_lossy().into_owned()),
+                (
+                    PathBuf::from(format!("{}/pg_tblspc/16390", dest.display())),
+                    t.join("tbs1-new").to_string_lossy().into_owned()
+                ),
                 (PathBuf::from(format!("{}/pg_tblspc/16391", dest.display())), "/x/tbs2".to_string()),
             ]
         );
@@ -365,7 +381,9 @@ mod tests {
             "status=DONE\nversion=90600\nwhpg_dbid=3\nwhpg_version=70000\ntablespaces=[('tbs1', 16390, '/var/lib/pg/tbs1/')]\n",
         )
         .unwrap();
-        let f = BackupFiles { data: vec![("data".into(), vec![]), ("16390".into(), vec![key("p/16390.tar", Compression::None)])] };
+        let f = BackupFiles {
+            data: vec![("data".into(), vec![]), ("16390".into(), vec![key("p/16390.tar", Compression::None)])],
+        };
         let p = plan(&i, &f, dest.to_str().unwrap(), &BTreeMap::new()).unwrap();
         assert_eq!(p.links[0].1, "/var/lib/pg/tbs1/3");
         assert_eq!(p.wal_dir, dest.join("pg_xlog"));

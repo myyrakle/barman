@@ -147,7 +147,12 @@ impl WalDownloader {
 
     /// `_get_wals_to_download`: requested WAL first, then up to
     /// `parallel - 1` following WALs of the same directory, sorted.
-    pub async fn wals_to_download(&self, wal_name: &str, no_partial: bool, parallel: i64) -> Result<Vec<String>, WalError> {
+    pub async fn wals_to_download(
+        &self,
+        wal_name: &str,
+        no_partial: bool,
+        parallel: i64,
+    ) -> Result<Vec<String>, WalError> {
         let hd = xlog::hash_dir(wal_name).map_err(|e| WalError::Other(e.to_string()))?;
         let mut source_dir = join(&[&self.store.target.prefix, &self.server, "wals", &hd]);
         if !source_dir.ends_with('/') {
@@ -188,7 +193,13 @@ impl WalDownloader {
     }
 
     /// `download_wal`.
-    pub async fn download_wal(&self, wal_name: &str, dest: &Path, no_partial: bool, parallel: i64) -> Result<(), WalError> {
+    pub async fn download_wal(
+        &self,
+        wal_name: &str,
+        dest: &Path,
+        no_partial: bool,
+        parallel: i64,
+    ) -> Result<(), WalError> {
         if self.try_deliver_from_spool(wal_name, dest)? {
             log::debug(&format!("Found WAL file {wal_name} for server {} in the spool directory", self.server));
             return Ok(());

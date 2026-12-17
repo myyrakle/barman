@@ -144,8 +144,16 @@ fn build_tar(members: &[(&str, Vec<u8>)]) -> Vec<u8> {
 
 fn sha(d: &[u8]) -> String {
     use std::fmt::Write;
-    let out = Command::new("shasum").args(["-a", "256"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
-        .spawn().and_then(|mut c| { c.stdin.take().unwrap().write_all(d)?; c.wait_with_output() }).unwrap();
+    let out = Command::new("shasum")
+        .args(["-a", "256"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut c| {
+            c.stdin.take().unwrap().write_all(d)?;
+            c.wait_with_output()
+        })
+        .unwrap();
     let s = String::from_utf8(out.stdout).unwrap();
     let mut r = String::new();
     write!(r, "{}", s.split_whitespace().next().unwrap()).unwrap();
@@ -185,7 +193,10 @@ fn python_reads_rust_gzip_tar() {
     w.finish().unwrap();
     let out = common::oracle("python", &[&script(), "read", "gz", path.to_str().unwrap()]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("a.txt {} {}\n", members[0].1.len(), sha(&members[0].1)));
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!("a.txt {} {}\n", members[0].1.len(), sha(&members[0].1))
+    );
     std::fs::remove_file(&path).ok();
 }
 
@@ -206,7 +217,13 @@ fn rust_reads_python_gzip() {
         e.read_to_end(&mut d).unwrap();
         seen.push((e.path().unwrap().to_string_lossy().to_string(), d));
     }
-    assert_eq!(seen, vec![("a.txt".to_string(), b"hello\n".repeat(1000)), ("dir/b.bin".to_string(), (0..=255u8).collect::<Vec<_>>().repeat(400))]);
+    assert_eq!(
+        seen,
+        vec![
+            ("a.txt".to_string(), b"hello\n".repeat(1000)),
+            ("dir/b.bin".to_string(), (0..=255u8).collect::<Vec<_>>().repeat(400))
+        ]
+    );
     std::fs::remove_file(&path).ok();
 }
 
@@ -220,7 +237,8 @@ fn wal_file_level_interop_with_python() {
     let [plain, z, back] = ["plain", "z", "back"].map(|n| std::env::temp_dir().join(format!("bcrs-wal-{pid}-{n}")));
     std::fs::write(&plain, &data).unwrap();
     // rust -> python
-    compress_file(Compression::Zstd, &data[..], std::fs::File::create(&z).unwrap(), Some(CompressionLevel::Int(4))).unwrap();
+    compress_file(Compression::Zstd, &data[..], std::fs::File::create(&z).unwrap(), Some(CompressionLevel::Int(4)))
+        .unwrap();
     let out = common::oracle("python", &[&script(), "wal-unzst", z.to_str().unwrap(), back.to_str().unwrap()]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(std::fs::read(&back).unwrap() == data);

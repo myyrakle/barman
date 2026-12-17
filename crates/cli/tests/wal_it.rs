@@ -101,13 +101,8 @@ fn wal_keys(env: &common::MinioEnv, prefix: &str) -> Vec<String> {
     rt.block_on(async {
         let s = store(env, prefix).await;
         let base = format!("{prefix}/{SERVER}/wals/");
-        let mut v: Vec<String> = s
-            .list(&base, None)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|e| e.key[base.len()..].to_string())
-            .collect();
+        let mut v: Vec<String> =
+            s.list(&base, None).await.unwrap().into_iter().map(|e| e.key[base.len()..].to_string()).collect();
         v.sort();
         v
     })
@@ -249,7 +244,9 @@ fn wal_archive_existing_same_ok() {
     let dir = tmpdir("exist-same");
     let p = dir.join(SEG);
     std::fs::write(&p, content(1 << 20, 7)).unwrap();
-    for (first, second) in [(rust as fn(&str, &[&str]) -> Output, python as fn(&str, &[&str]) -> Output), (python, rust), (rust, rust)] {
+    for (first, second) in
+        [(rust as fn(&str, &[&str]) -> Output, python as fn(&str, &[&str]) -> Output), (python, rust), (rust, rust)]
+    {
         let prefix = uniq("exist-same");
         let u = url(&env, &prefix);
         let a = archive_args(&env.endpoint, &u, Some("--zstd"), p.to_str().unwrap());
@@ -291,11 +288,11 @@ fn wal_archive_errors_match_python() {
     let ms = missing.to_str().unwrap();
     let bs = bad.to_str().unwrap();
     let cases: Vec<Vec<&str>> = vec![
-        vec!["--endpoint-url", &env.endpoint, &u, SERVER, ms],         // 4: open() fails
-        vec!["--endpoint-url", &env.endpoint, &u, SERVER, bs],         // 3: invalid name
-        vec!["--endpoint-url", &env.endpoint, &u, SERVER],             // 1: no wal_path
+        vec!["--endpoint-url", &env.endpoint, &u, SERVER, ms], // 4: open() fails
+        vec!["--endpoint-url", &env.endpoint, &u, SERVER, bs], // 3: invalid name
+        vec!["--endpoint-url", &env.endpoint, &u, SERVER],     // 1: no wal_path
         vec!["--endpoint-url", &env.endpoint, "--bzip2", &u, SERVER, ms], // python 4 (missing file), rust 3 (unsupported)
-        vec!["--endpoint-url", CLOSED, &u, SERVER, ms],                // 4
+        vec!["--endpoint-url", CLOSED, &u, SERVER, ms],                   // 4
         vec!["--endpoint-url", &env.endpoint, "--compression-level", "bogus", &u, SERVER, ms], // 3
     ];
     for (i, a) in cases.iter().enumerate() {
@@ -330,7 +327,11 @@ fn test_flag_matches_python() {
         ("barman-cloud-wal-restore", vec![SEG, "/nonexistent/dest"]),
         ("barman-cloud-check-wal-archive", vec![]),
     ] {
-        for (ep, u) in [(env.endpoint.as_str(), good.as_str()), (env.endpoint.as_str(), nobucket.as_str()), (CLOSED, good.as_str())] {
+        for (ep, u) in [
+            (env.endpoint.as_str(), good.as_str()),
+            (env.endpoint.as_str(), nobucket.as_str()),
+            (CLOSED, good.as_str()),
+        ] {
             let mut a = vec!["-t", "--endpoint-url", ep, u, SERVER];
             a.extend(extra.iter().copied());
             let r = rust(cmd, &a);
@@ -379,7 +380,9 @@ fn hook_script_mode_matches_python() {
     let p = dir.join(SEG);
     std::fs::write(&p, b"hook wal").unwrap();
     let venv_bin = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/compat/oracle/venv/bin");
-    for (hook, phase, expect) in [("archive_script", "pre", 0), ("archive_retry_script", "pre", 0), ("archive_script", "post", 1)] {
+    for (hook, phase, expect) in
+        [("archive_script", "pre", 0), ("archive_retry_script", "pre", 0), ("archive_script", "post", 1)]
+    {
         let mut codes = vec![];
         for exe in [PathBuf::from(BIN), venv_bin.join("barman-cloud-wal-archive")] {
             let prefix = uniq("hook");
@@ -438,7 +441,16 @@ fn wal_restore_bad_name_exits_3() {
         vec!["--endpoint-url", env.endpoint.as_str(), u.as_str(), SERVER, "foo", "/tmp/x"],
         vec!["--endpoint-url", env.endpoint.as_str(), u.as_str(), SERVER, "foo"],
         vec!["--endpoint-url", env.endpoint.as_str(), "-p", "x", u.as_str(), SERVER, SEG, "/tmp/x"],
-        vec!["--endpoint-url", env.endpoint.as_str(), "--sse-customer-key", "file:///k", u.as_str(), SERVER, SEG, "/tmp/x"],
+        vec![
+            "--endpoint-url",
+            env.endpoint.as_str(),
+            "--sse-customer-key",
+            "file:///k",
+            u.as_str(),
+            SERVER,
+            SEG,
+            "/tmp/x",
+        ],
     ] {
         let (r, p) = restore_both(&a);
         if a.contains(&"--sse-customer-key") {

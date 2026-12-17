@@ -25,14 +25,8 @@ pub const DEFAULT_ZSTD_LEVEL: i32 = 3;
 pub const GZIP_TAR_LEVEL: u32 = 9;
 
 /// Mapping of the original `cloud.py::ALLOWED_COMPRESSIONS` (extension, name).
-pub const ALLOWED_COMPRESSIONS: &[(&str, &str)] = &[
-    (".gz", "gzip"),
-    (".bz2", "bzip2"),
-    (".xz", "xz"),
-    (".snappy", "snappy"),
-    (".zst", "zstd"),
-    (".lz4", "lz4"),
-];
+pub const ALLOWED_COMPRESSIONS: &[(&str, &str)] =
+    &[(".gz", "gzip"), (".bz2", "bzip2"), (".xz", "xz"), (".snappy", "snappy"), (".zst", "zstd"), (".lz4", "lz4")];
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CompressionError {
@@ -186,16 +180,22 @@ impl<W: Write> Drop for CompressWriter<W> {
     }
 }
 
-fn build<W: Write>(c: Compression, w: W, gzip_level: u32, zstd_level: i32, threads: u32) -> Result<CompressWriter<W>, CliError> {
+fn build<W: Write>(
+    c: Compression,
+    w: W,
+    gzip_level: u32,
+    zstd_level: i32,
+    threads: u32,
+) -> Result<CompressWriter<W>, CliError> {
     let inner = match c {
         Compression::None => Inner::None(w),
         Compression::Gzip => Inner::Gzip(GzEncoder::new(w, flate2::Compression::new(gzip_level))),
         Compression::Zstd => {
-            let mut e = zstd::Encoder::new(w, zstd_level).map_err(|e| CliError::new(format!("zstd init failed: {e}")))?;
+            let mut e =
+                zstd::Encoder::new(w, zstd_level).map_err(|e| CliError::new(format!("zstd init failed: {e}")))?;
             if threads > 0 {
                 // nbWorkers > 0 still yields a single frame.
-                e.multithread(threads)
-                    .map_err(|e| CliError::new(format!("zstd multithread init failed: {e}")))?;
+                e.multithread(threads).map_err(|e| CliError::new(format!("zstd multithread init failed: {e}")))?;
             }
             Inner::Zstd(e)
         }
@@ -229,7 +229,10 @@ impl CompressionLevel {
     /// (negative allowed, like the original).
     pub fn parse(value: &str) -> Result<CompressionLevel, CliError> {
         let v = value.to_lowercase();
-        if !v.is_empty() && v.trim_start_matches('-').chars().all(|c| c.is_ascii_digit()) && v.trim_start_matches('-') != "" {
+        if !v.is_empty()
+            && v.trim_start_matches('-').chars().all(|c| c.is_ascii_digit())
+            && v.trim_start_matches('-') != ""
+        {
             return v
                 .parse::<i32>()
                 .map(CompressionLevel::Int)
@@ -264,7 +267,11 @@ impl CompressionLevel {
 
 /// WAL encoder with the original's semantics: gzip default 6, zstd default 4,
 /// single-threaded. Callers MUST call `finish()`.
-pub fn wal_encoder<W: Write>(c: Compression, w: W, level: Option<CompressionLevel>) -> Result<CompressWriter<W>, CliError> {
+pub fn wal_encoder<W: Write>(
+    c: Compression,
+    w: W,
+    level: Option<CompressionLevel>,
+) -> Result<CompressWriter<W>, CliError> {
     let l = CompressionLevel::resolve(level, c);
     build(c, w, l.max(0) as u32, l, 0)
 }
@@ -280,7 +287,12 @@ pub fn decoder<R: Read + 'static>(c: Compression, r: R) -> io::Result<Box<dyn Re
 }
 
 /// WAL-level API: compress everything from `src` into `dst` (wal-archive).
-pub fn compress_file<R: Read, W: Write>(c: Compression, mut src: R, dst: W, level: Option<CompressionLevel>) -> Result<W, CliError> {
+pub fn compress_file<R: Read, W: Write>(
+    c: Compression,
+    mut src: R,
+    dst: W,
+    level: Option<CompressionLevel>,
+) -> Result<W, CliError> {
     let mut w = wal_encoder(c, dst, level)?;
     io::copy(&mut src, &mut w).map_err(|e| CliError::new(format!("compression failed: {e}")))?;
     w.finish().map_err(|e| CliError::new(format!("compression failed: {e}")))

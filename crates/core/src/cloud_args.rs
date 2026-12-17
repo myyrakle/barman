@@ -56,22 +56,56 @@ pub fn parse_tag(tag: &str) -> Result<(String, String), String> {
 pub fn add_cloud_args(cmd: Command) -> Command {
     cmd.arg(Arg::new("url").value_name("URL").help("URL of the cloud source/destination, e.g. s3://bucket/path"))
         .arg(Arg::new("server_name").value_name("SERVER_NAME").help("the name of the server as configured in Barman."))
-        .arg(Arg::new("verbose").short('v').long("verbose").action(ArgAction::Count).conflicts_with("quiet")
-            .help("increase output verbosity (e.g., -vv is more than -v)"))
-        .arg(Arg::new("quiet").short('q').long("quiet").action(ArgAction::Count)
-            .help("decrease output verbosity (e.g., -qq is less than -q)"))
-        .arg(Arg::new("test").short('t').long("test").action(ArgAction::SetTrue).help("Test cloud connectivity and exit"))
-        .arg(Arg::new("cloud_provider").long("cloud-provider")
-            .value_parser(["aws-s3", "azure-blob-storage", "google-cloud-storage"]).default_value("aws-s3")
-            .help("The cloud provider to use as a storage backend"))
+        .arg(
+            Arg::new("verbose")
+                .short('v')
+                .long("verbose")
+                .action(ArgAction::Count)
+                .conflicts_with("quiet")
+                .help("increase output verbosity (e.g., -vv is more than -v)"),
+        )
+        .arg(
+            Arg::new("quiet")
+                .short('q')
+                .long("quiet")
+                .action(ArgAction::Count)
+                .help("decrease output verbosity (e.g., -qq is less than -q)"),
+        )
+        .arg(
+            Arg::new("test")
+                .short('t')
+                .long("test")
+                .action(ArgAction::SetTrue)
+                .help("Test cloud connectivity and exit"),
+        )
+        .arg(
+            Arg::new("cloud_provider")
+                .long("cloud-provider")
+                .value_parser(["aws-s3", "azure-blob-storage", "google-cloud-storage"])
+                .default_value("aws-s3")
+                .help("The cloud provider to use as a storage backend"),
+        )
         .arg(Arg::new("endpoint_url").long("endpoint-url").help("Override default S3 endpoint URL with the given one"))
         .arg(Arg::new("aws_profile").short('P').long("aws-profile").visible_alias("profile").help("profile name"))
-        .arg(Arg::new("read_timeout").long("read-timeout").value_parser(clap::value_parser!(u64))
-            .help("the time in seconds until a timeout is raised when waiting to read from a connection"))
-        .arg(Arg::new("addressing_style").long("addressing-style").value_parser(["auto", "virtual", "path"])
-            .help("the addressing style to use for S3 requests"))
-        .arg(Arg::new("azure_credential").long("azure-credential").visible_alias("credential")
-            .value_parser(["azure-cli", "managed-identity", "default"]).help("Azure credential type (unsupported)"))
+        .arg(
+            Arg::new("read_timeout")
+                .long("read-timeout")
+                .value_parser(clap::value_parser!(u64))
+                .help("the time in seconds until a timeout is raised when waiting to read from a connection"),
+        )
+        .arg(
+            Arg::new("addressing_style")
+                .long("addressing-style")
+                .value_parser(["auto", "virtual", "path"])
+                .help("the addressing style to use for S3 requests"),
+        )
+        .arg(
+            Arg::new("azure_credential")
+                .long("azure-credential")
+                .visible_alias("credential")
+                .value_parser(["azure-cli", "managed-identity", "default"])
+                .help("Azure credential type (unsupported)"),
+        )
         .arg(tag_arg("tags", "Tags to be added to all uploaded files in cloud storage"))
 }
 
@@ -113,7 +147,8 @@ pub fn parse_cloud_args(m: &ArgMatches) -> Result<CloudArgs, CliError> {
     let mut url = m.get_one::<String>("url").cloned();
     let mut server = m.get_one::<String>("server_name").cloned();
     let mut tags_raw = strings(m, "tags");
-    let mut hist_raw = if m.try_contains_id("history_tags").unwrap_or(false) { strings(m, "history_tags") } else { vec![] };
+    let mut hist_raw =
+        if m.try_contains_id("history_tags").unwrap_or(false) { strings(m, "history_tags") } else { vec![] };
 
     // The greedy tag options may have swallowed the trailing positionals
     // (`--tags a,b s3://bkt/p srv`); give them back from the option seen last.
@@ -168,7 +203,18 @@ mod tests {
 
     #[test]
     fn parses_cnpg_backup_args() {
-        let argv = ["t","--endpoint-url","http://m:9000","--cloud-provider","aws-s3","--tags","a,b","c,d","s3://bkt/dev","pg-dev"];
+        let argv = [
+            "t",
+            "--endpoint-url",
+            "http://m:9000",
+            "--cloud-provider",
+            "aws-s3",
+            "--tags",
+            "a,b",
+            "c,d",
+            "s3://bkt/dev",
+            "pg-dev",
+        ];
         let m = cmd().try_get_matches_from(argv).unwrap();
         let a = parse_cloud_args(&m).unwrap();
         assert_eq!(a.endpoint_url.as_deref(), Some("http://m:9000"));
@@ -179,7 +225,7 @@ mod tests {
 
     #[test]
     fn rejects_azure() {
-        let m = cmd().try_get_matches_from(["t","--cloud-provider","azure-blob-storage","s3://b/p","s"]).unwrap();
+        let m = cmd().try_get_matches_from(["t", "--cloud-provider", "azure-blob-storage", "s3://b/p", "s"]).unwrap();
         assert!(parse_cloud_args(&m).is_err());
     }
 }

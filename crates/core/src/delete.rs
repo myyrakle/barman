@@ -108,7 +108,11 @@ pub fn files_for_backup(files: &BackupFiles) -> Vec<String> {
         .iter()
         .map(|(name, keys)| {
             // `x[0] if x[0] else -1`: PGDATA (and a falsy OID 0) sort first
-            let oid = if name == "data" { -1 } else { name.parse::<i64>().map(|o| if o == 0 { -1 } else { o }).unwrap_or(-1) };
+            let oid = if name == "data" {
+                -1
+            } else {
+                name.parse::<i64>().map(|o| if o == 0 { -1 } else { o }).unwrap_or(-1)
+            };
             (oid, name, keys)
         })
         .collect();
@@ -119,8 +123,7 @@ pub fn files_for_backup(files: &BackupFiles) -> Vec<String> {
             let base = k.rsplit('/').next().unwrap_or(k);
             base.get(name.len()..).is_some_and(|s| s.starts_with('_'))
         };
-        let (mut parts, main): (Vec<&str>, Vec<&str>) =
-            keys.iter().map(|k| k.key.as_str()).partition(|k| is_part(k));
+        let (mut parts, main): (Vec<&str>, Vec<&str>) = keys.iter().map(|k| k.key.as_str()).partition(|k| is_part(k));
         parts.sort_unstable();
         out.extend(main.into_iter().chain(parts).map(str::to_string));
     }
@@ -144,7 +147,11 @@ fn none_cmp(op: &str) -> Fail {
 const COPY_DONE: [&str; 2] = [STATUS_WAITING_FOR_WALS, STATUS_DONE];
 
 /// `find_previous_backup_in` / `find_next_backup_in` with the default status filter.
-fn find_adjacent<'a>(backups: &'a BTreeMap<String, BackupInfo>, id: &str, forward: bool) -> Result<Option<&'a BackupInfo>, Fail> {
+fn find_adjacent<'a>(
+    backups: &'a BTreeMap<String, BackupInfo>,
+    id: &str,
+    forward: bool,
+) -> Result<Option<&'a BackupInfo>, Fail> {
     if !backups.contains_key(id) {
         return Err(Fail::General(format!("Could not find backup_id {id}")));
     }
@@ -152,7 +159,11 @@ fn find_adjacent<'a>(backups: &'a BTreeMap<String, BackupInfo>, id: &str, forwar
     Ok(if forward {
         backups.range::<str, _>((std::ops::Bound::Excluded(id), std::ops::Bound::Unbounded)).map(|(_, b)| b).find(ok)
     } else {
-        backups.range::<str, _>((std::ops::Bound::Unbounded, std::ops::Bound::Excluded(id))).rev().map(|(_, b)| b).find(ok)
+        backups
+            .range::<str, _>((std::ops::Bound::Unbounded, std::ops::Bound::Excluded(id)))
+            .rev()
+            .map(|(_, b)| b)
+            .find(ok)
     })
 }
 
@@ -233,7 +244,9 @@ impl<B: Backend> Deleter<'_, B> {
             }
             for prefix in &deletable {
                 if self.opts.dry_run {
-                    self.be.print(&format!("Skipping deletion of all objects under prefix {prefix} due to --dry-run option"));
+                    self.be.print(&format!(
+                        "Skipping deletion of all objects under prefix {prefix} due to --dry-run option"
+                    ));
                 } else {
                     self.be.delete_under_prefix(prefix).await?;
                 }
@@ -265,7 +278,8 @@ impl<B: Backend> Deleter<'_, B> {
                     }
                 }
                 // in a range required by an archival standalone backup
-                let range_name = if xlog::is_backup_file(name) { name.get(..24).unwrap_or(name) } else { name.as_str() };
+                let range_name =
+                    if xlog::is_backup_file(name) { name.get(..24).unwrap_or(name) } else { name.as_str() };
                 let mut in_range = false;
                 for (begin, end) in &ranges {
                     let begin = begin.as_deref().ok_or_else(|| none_cmp(">="))?;
@@ -401,11 +415,8 @@ pub async fn run<B: Backend, Tz: TimeZone>(be: &mut B, opts: &Options, now: &Dat
                 .backup_report(&d.backups, &keeps, opts.minimum_redundancy, &server, now)
                 .map_err(Fail::General)?;
             // oldest first, so that the WALs are cleaned up after each one
-            let obsolete: Vec<String> = report
-                .iter()
-                .filter(|(_, s)| **s == RetentionStatus::Obsolete)
-                .map(|(id, _)| id.clone())
-                .collect();
+            let obsolete: Vec<String> =
+                report.iter().filter(|(_, s)| **s == RetentionStatus::Obsolete).map(|(id, _)| id.clone()).collect();
             for id in obsolete {
                 d.delete_backup(&id, false).await?;
             }
@@ -426,7 +437,8 @@ pub struct S3Backend {
 impl S3Backend {
     /// `batch_size`: `--batch-size` (clamped like the original).
     pub async fn new(store: Store, server: &str, batch_size: Option<i128>) -> S3Backend {
-        let batch_size = batch_size.map_or(MAX_DELETE_BATCH_SIZE, |b| b.clamp(1, MAX_DELETE_BATCH_SIZE as i128) as usize);
+        let batch_size =
+            batch_size.map_or(MAX_DELETE_BATCH_SIZE, |b| b.clamp(1, MAX_DELETE_BATCH_SIZE as i128) as usize);
         S3Backend { catalog: Catalog::new(store, server).await, batch_size }
     }
 
@@ -760,7 +772,11 @@ pub fn plan_deletions<Tz: TimeZone>(snapshot: &CatalogSnapshot, opts: &Options, 
 }
 
 /// The `--dry-run` stdout lines of a run with `opts` on `snapshot` at `now`.
-pub fn dry_run_output<Tz: TimeZone>(snapshot: &CatalogSnapshot, opts: &Options, now: &DateTime<Tz>) -> (Vec<String>, Result<(), Fail>) {
+pub fn dry_run_output<Tz: TimeZone>(
+    snapshot: &CatalogSnapshot,
+    opts: &Options,
+    now: &DateTime<Tz>,
+) -> (Vec<String>, Result<(), Fail>) {
     let mut be = MemoryBackend::new(snapshot.clone());
     let opts = Options { dry_run: true, ..opts.clone() };
     let outcome = ready(run(&mut be, &opts, now));
@@ -813,9 +829,13 @@ mod tests {
             for log in logs {
                 for seg in 0x0F..=0x12 {
                     let ext = if seg % 2 == 0 { ".gz" } else { "" };
-                    self.objects.insert(format!("{WALS}/{tli:08X}{log:08X}/{}{ext}", wal(tli, log, seg)), b"w".to_vec());
+                    self.objects
+                        .insert(format!("{WALS}/{tli:08X}{log:08X}/{}{ext}", wal(tli, log, seg)), b"w".to_vec());
                 }
-                self.objects.insert(format!("{WALS}/{tli:08X}{log:08X}/{}.00000028.backup", wal(tli, log, 0x10)), b"w".to_vec());
+                self.objects.insert(
+                    format!("{WALS}/{tli:08X}{log:08X}/{}.00000028.backup", wal(tli, log, 0x10)),
+                    b"w".to_vec(),
+                );
             }
             self
         }
@@ -829,11 +849,21 @@ mod tests {
     }
 
     fn policy(p: &str, min: u128) -> Options {
-        Options { request: Request::RetentionPolicy(p.into()), minimum_redundancy: min, dry_run: false, check_object_lock: false }
+        Options {
+            request: Request::RetentionPolicy(p.into()),
+            minimum_redundancy: min,
+            dry_run: false,
+            check_object_lock: false,
+        }
     }
 
     fn by_id(id: &str) -> Options {
-        Options { request: Request::BackupId(id.into()), minimum_redundancy: 0, dry_run: false, check_object_lock: false }
+        Options {
+            request: Request::BackupId(id.into()),
+            minimum_redundancy: 0,
+            dry_run: false,
+            check_object_lock: false,
+        }
     }
 
     fn wal_names(plan: &DeletionPlan) -> Vec<String> {
@@ -851,7 +881,10 @@ mod tests {
         be.snapshot.objects.insert(format!("{BASE}/20261201T000000/900.tar"), vec![]);
         let files = files_for_backup(&ready(be.backup_files(&info2)).unwrap());
         let names: Vec<&str> = files.iter().map(|k| k.rsplit('/').next().unwrap()).collect();
-        assert_eq!(names, ["data.tar.gz", "data_0001.tar.gz", "data_0002.tar.gz", "900.tar", "900_0001.tar", "16400.tar"]);
+        assert_eq!(
+            names,
+            ["data.tar.gz", "data_0001.tar.gz", "data_0002.tar.gz", "900.tar", "900_0001.tar", "16400.tar"]
+        );
     }
 
     #[test]
@@ -889,10 +922,23 @@ mod tests {
             "Skipping deletion of objects ['{BASE}/20261201T000000/data.tar.gz', '{BASE}/20261201T000000/data_0001.tar.gz', \
              '{BASE}/20261201T000000/data_0002.tar.gz', '{BASE}/20261201T000000/backup.info'] due to --dry-run option"
         ));
-        assert_eq!(out[1], format!("Skipping deletion of all objects under prefix {WALS}/0000000100000000/ due to --dry-run option"));
-        assert!(out[2].starts_with("Skipping deletion of all objects under prefix") && out[2].contains("0000000100000001/"));
-        assert!(out[3].starts_with("Skipping deletion of all objects under prefix") && out[3].contains("0000000100000002/"));
-        assert_eq!(out[4], format!("Skipping deletion of objects ['{WALS}/0000000100000003/{}'] due to --dry-run option", wal(1, 3, 0x0F)));
+        assert_eq!(
+            out[1],
+            format!("Skipping deletion of all objects under prefix {WALS}/0000000100000000/ due to --dry-run option")
+        );
+        assert!(
+            out[2].starts_with("Skipping deletion of all objects under prefix") && out[2].contains("0000000100000001/")
+        );
+        assert!(
+            out[3].starts_with("Skipping deletion of all objects under prefix") && out[3].contains("0000000100000002/")
+        );
+        assert_eq!(
+            out[4],
+            format!(
+                "Skipping deletion of objects ['{WALS}/0000000100000003/{}'] due to --dry-run option",
+                wal(1, 3, 0x0F)
+            )
+        );
         assert_eq!(out.len(), 5);
     }
 
@@ -993,7 +1039,12 @@ mod tests {
 
     #[test]
     fn failed_file_delete_keeps_backup_info() {
-        let snap = Cat::default().backup(1, STATUS_DONE, 1, 1).backup(2, STATUS_DONE, 1, 3).backup(17, STATUS_DONE, 1, 6).wals(1, 0..=6).snap();
+        let snap = Cat::default()
+            .backup(1, STATUS_DONE, 1, 1)
+            .backup(2, STATUS_DONE, 1, 3)
+            .backup(17, STATUS_DONE, 1, 6)
+            .wals(1, 0..=6)
+            .snap();
         let mut be = MemoryBackend::new(snap.clone());
         be.batch_size = 1;
         be.fail_delete_containing = Some("20261202T000000/data_0001".into());
@@ -1012,7 +1063,12 @@ mod tests {
 
     #[test]
     fn failed_wal_delete_is_not_fatal() {
-        let snap = Cat::default().backup(1, STATUS_DONE, 1, 1).backup(2, STATUS_DONE, 1, 3).backup(17, STATUS_DONE, 1, 6).wals(1, 1..=6).snap();
+        let snap = Cat::default()
+            .backup(1, STATUS_DONE, 1, 1)
+            .backup(2, STATUS_DONE, 1, 3)
+            .backup(17, STATUS_DONE, 1, 6)
+            .wals(1, 1..=6)
+            .snap();
         let mut be = MemoryBackend::new(snap.clone());
         // 3/0F is deleted on its own (log 1 and 2 go by prefix)
         be.fail_delete_containing = Some(wal(1, 3, 0x0F));

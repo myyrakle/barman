@@ -37,11 +37,7 @@ fn main() {
                 0
             }
             Some(first) => {
-                let full = if first.starts_with("barman-cloud-") {
-                    first
-                } else {
-                    format!("barman-cloud-{first}")
-                };
+                let full = if first.starts_with("barman-cloud-") { first } else { format!("barman-cloud-{first}") };
                 dispatch(&full, rest[1..].to_vec()).unwrap_or_else(|| {
                     eprintln!("barman-cloud: unknown command: {}", rest[0].to_string_lossy());
                     3

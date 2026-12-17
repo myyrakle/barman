@@ -25,9 +25,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{
-    DateTime, Datelike, FixedOffset, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike,
-};
+use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike};
 use serde_json::{Map, Number, Value};
 
 use crate::pyliteral::{self, PyValue};
@@ -54,11 +52,7 @@ pub enum Error {
     #[error("unknown backup.info field '{0}'")]
     UnknownField(String),
     #[error("invalid value for field '{field}': {value:?}: {msg}")]
-    InvalidValue {
-        field: String,
-        value: String,
-        msg: String,
-    },
+    InvalidValue { field: String, value: String, msg: String },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -204,10 +198,7 @@ pub struct BackupInfo {
 impl BackupInfo {
     /// `BackupInfo(backup_id)` with every field at its default.
     pub fn new(backup_id: &str) -> Self {
-        BackupInfo {
-            backup_id: backup_id.to_string(),
-            fields: BTreeMap::new(),
-        }
+        BackupInfo { backup_id: backup_id.to_string(), fields: BTreeMap::new() }
     }
 
     /// `BackupInfo(backup_id).load(file_object=...)`.
@@ -217,15 +208,9 @@ impl BackupInfo {
             if line.chars().all(py_isspace) || py_rstrip(line).starts_with('#') {
                 continue;
             }
-            let (name, value) = line
-                .split_once('=')
-                .ok_or_else(|| Error::InvalidLine(py_strip(line).to_string()))?;
+            let (name, value) = line.split_once('=').ok_or_else(|| Error::InvalidLine(py_strip(line).to_string()))?;
             let (name, value) = (py_strip(name), py_strip(value));
-            let value = if value == "None" {
-                None
-            } else {
-                Some(value.to_string())
-            };
+            let value = if value == "None" { None } else { Some(value.to_string()) };
             if let (Some(kind), Some(v)) = (kind_of(name), &value) {
                 validate(name, kind, v)?;
             }
@@ -252,17 +237,9 @@ impl BackupInfo {
     /// Every known field plus preserved unknown keys, sorted by name.
     fn all_raw(&self) -> Vec<(&str, Option<String>)> {
         let mut names: Vec<&str> = FIELDS.iter().map(|(n, _)| *n).collect();
-        names.extend(
-            self.fields
-                .keys()
-                .map(String::as_str)
-                .filter(|n| kind_of(n).is_none()),
-        );
+        names.extend(self.fields.keys().map(String::as_str).filter(|n| kind_of(n).is_none()));
         names.sort_unstable();
-        names
-            .into_iter()
-            .map(|n| (n, self.raw_or_default(n)))
-            .collect()
+        names.into_iter().map(|n| (n, self.raw_or_default(n))).collect()
     }
 
     fn raw_or_default(&self, name: &str) -> Option<String> {
@@ -313,28 +290,16 @@ impl BackupInfo {
     }
 
     fn int_field(&self, name: &str) -> Result<Option<i64>> {
-        self.raw_or_default(name)
-            .map(|v| parse_int(name, &v))
-            .transpose()
+        self.raw_or_default(name).map(|v| parse_int(name, &v)).transpose()
     }
 
     fn time_field(&self, name: &str) -> Result<Option<DateTime<FixedOffset>>> {
-        self.fields
-            .get(name)
-            .cloned()
-            .flatten()
-            .map(|v| parse_time(name, &v))
-            .transpose()
+        self.fields.get(name).cloned().flatten().map(|v| parse_time(name, &v)).transpose()
     }
 
     /// `ast.literal_eval` of a literal field (`copy_stats`, `included_files`, ...).
     pub fn literal(&self, name: &str) -> Result<Option<PyValue>> {
-        self.fields
-            .get(name)
-            .cloned()
-            .flatten()
-            .map(|v| parse_literal(name, &v))
-            .transpose()
+        self.fields.get(name).cloned().flatten().map(|v| parse_literal(name, &v)).transpose()
     }
 
     pub fn status(&self) -> Option<&str> {
@@ -426,13 +391,7 @@ impl BackupInfo {
         Ok(match self.literal("backup_label")? {
             Some(PyValue::Str(s)) => Some(s),
             Some(PyValue::None) | None => None,
-            Some(other) => {
-                return Err(invalid(
-                    "backup_label",
-                    &pyliteral::repr(&other),
-                    "not a string",
-                ))
-            }
+            Some(other) => return Err(invalid("backup_label", &pyliteral::repr(&other), "not a string")),
         })
     }
     /// `load_backup_ids`: empty -> None.
@@ -451,11 +410,9 @@ impl BackupInfo {
         items
             .into_iter()
             .map(|t| match t.as_slice() {
-                [PyValue::Str(name), PyValue::Int(oid), PyValue::Str(location)] => Ok(Tablespace {
-                    name: name.clone(),
-                    oid: *oid,
-                    location: location.clone(),
-                }),
+                [PyValue::Str(name), PyValue::Int(oid), PyValue::Str(location)] => {
+                    Ok(Tablespace { name: name.clone(), oid: *oid, location: location.clone() })
+                }
                 _ => Err(invalid("tablespaces", &raw, "unexpected tablespace item")),
             })
             .collect::<Result<Vec<_>>>()
@@ -474,9 +431,7 @@ impl BackupInfo {
             let v = match (raw, kind) {
                 (None, _) => Value::Null,
                 (Some(r), Kind::Str) => Value::String(r),
-                (Some(r), Kind::Int) => parse_int(name, &r)
-                    .map(|i| Value::Number(i.into()))
-                    .unwrap_or(Value::Null),
+                (Some(r), Kind::Int) => parse_int(name, &r).map(|i| Value::Number(i.into())).unwrap_or(Value::Null),
                 (Some(r), Kind::Time) => match parse_time(name, &r) {
                     Ok(t) => {
                         iso.push((format!("{name}_iso"), py_isoformat(&t)));
@@ -485,17 +440,14 @@ impl BackupInfo {
                     Err(_) => Value::Null,
                 },
                 (Some(r), Kind::Tablespaces) => match tablespace_items(&r) {
-                    Ok(Some(items)) => Value::Array(
-                        items
-                            .iter()
-                            .map(|t| Value::Array(t.iter().map(py_to_json).collect()))
-                            .collect(),
-                    ),
+                    Ok(Some(items)) => {
+                        Value::Array(items.iter().map(|t| Value::Array(t.iter().map(py_to_json).collect())).collect())
+                    }
                     _ => Value::Null,
                 },
-                (Some(r), Kind::LiteralTop | Kind::Snapshots) => parse_literal(name, &r)
-                    .map(|v| py_to_json(&v))
-                    .unwrap_or(Value::Null),
+                (Some(r), Kind::LiteralTop | Kind::Snapshots) => {
+                    parse_literal(name, &r).map(|v| py_to_json(&v)).unwrap_or(Value::Null)
+                }
                 (Some(r), Kind::LiteralDumped) => match parse_literal(name, &r) {
                     Ok(v) if py_truthy(&v) => Value::String(pyliteral::repr(&v)),
                     _ => Value::Null,
@@ -518,12 +470,8 @@ impl BackupInfo {
 fn dump(kind: Kind, v: SetValue) -> Option<String> {
     match (kind, v) {
         (_, SetValue::None) | (_, SetValue::Py(PyValue::None)) => None,
-        (Kind::LiteralTop | Kind::LiteralDumped | Kind::Snapshots, SetValue::Str(s)) => {
-            null_repr(&PyValue::Str(s))
-        }
-        (Kind::LiteralTop | Kind::LiteralDumped | Kind::Snapshots, SetValue::Py(v)) => {
-            null_repr(&v)
-        }
+        (Kind::LiteralTop | Kind::LiteralDumped | Kind::Snapshots, SetValue::Str(s)) => null_repr(&PyValue::Str(s)),
+        (Kind::LiteralTop | Kind::LiteralDumped | Kind::Snapshots, SetValue::Py(v)) => null_repr(&v),
         (Kind::Tablespaces, SetValue::Py(PyValue::List(items))) => {
             let tuples = items
                 .into_iter()
@@ -536,13 +484,7 @@ fn dump(kind: Kind, v: SetValue) -> Option<String> {
         }
         (_, SetValue::Tablespaces(ts)) => null_repr(&PyValue::List(
             ts.into_iter()
-                .map(|t| {
-                    PyValue::Tuple(vec![
-                        PyValue::Str(t.name),
-                        PyValue::Int(t.oid),
-                        PyValue::Str(t.location),
-                    ])
-                })
+                .map(|t| PyValue::Tuple(vec![PyValue::Str(t.name), PyValue::Int(t.oid), PyValue::Str(t.location)]))
                 .collect(),
         )),
         (_, SetValue::Ids(ids)) => (!ids.is_empty()).then(|| ids.join(",")),
@@ -582,11 +524,7 @@ fn null_repr(v: &PyValue) -> Option<String> {
 }
 
 fn invalid(field: &str, value: &str, msg: impl ToString) -> Error {
-    Error::InvalidValue {
-        field: field.to_string(),
-        value: value.to_string(),
-        msg: msg.to_string(),
-    }
+    Error::InvalidValue { field: field.to_string(), value: value.to_string(), msg: msg.to_string() }
 }
 
 /// Runs the Python `load=` function of a field to reject what Python rejects.
@@ -596,9 +534,7 @@ fn validate(name: &str, kind: Kind, v: &str) -> Result<()> {
         Kind::Int => parse_int(name, v).map(drop),
         Kind::Time => parse_time(name, v).map(drop),
         Kind::Tablespaces => tablespace_items(v).map(drop),
-        Kind::LiteralTop | Kind::LiteralDumped | Kind::Snapshots => {
-            parse_literal(name, v).map(drop)
-        }
+        Kind::LiteralTop | Kind::LiteralDumped | Kind::Snapshots => parse_literal(name, v).map(drop),
     }
 }
 
@@ -620,11 +556,7 @@ fn tablespace_items(v: &str) -> Result<Option<Vec<Vec<PyValue>>>> {
         .into_iter()
         .map(|i| match i {
             PyValue::List(x) | PyValue::Tuple(x) if x.len() == 3 => Ok(x),
-            _ => Err(invalid(
-                "tablespaces",
-                v,
-                "tablespace item is not a 3-tuple",
-            )),
+            _ => Err(invalid("tablespaces", v, "tablespace item is not a 3-tuple")),
         })
         .collect::<Result<Vec<_>>>()
         .map(Some)
@@ -662,10 +594,7 @@ pub fn parse_time(name: &str, v: &str) -> Result<DateTime<FixedOffset>> {
     let b = s.as_bytes();
     let num = |from: usize, len: usize| -> Option<u32> {
         let t = s.get(from..from + len)?;
-        t.bytes()
-            .all(|c| c.is_ascii_digit())
-            .then(|| t.parse().ok())
-            .flatten()
+        t.bytes().all(|c| c.is_ascii_digit()).then(|| t.parse().ok()).flatten()
     };
     let (y, mo, d) = match (num(0, 4), b.get(4), num(5, 2), b.get(7), num(8, 2)) {
         (Some(y), Some(b'-'), Some(mo), Some(b'-'), Some(d)) => (y, mo, d),
@@ -722,20 +651,13 @@ pub fn parse_time(name: &str, v: &str) -> Result<DateTime<FixedOffset>> {
                 5 if t.as_bytes()[2] == b':' => (&t[..2], &t[3..]),
                 _ => return Err(err("bad timezone")),
             };
-            let p = |x: &str| {
-                x.bytes()
-                    .all(|c| c.is_ascii_digit())
-                    .then(|| x.parse::<i32>().ok())
-                    .flatten()
-            };
+            let p = |x: &str| x.bytes().all(|c| c.is_ascii_digit()).then(|| x.parse::<i32>().ok()).flatten();
             let (hh, mm) = p(hh).zip(p(mm)).ok_or_else(|| err("bad timezone"))?;
             sign * (hh * 3600 + mm * 60)
         }
     };
     let tz = FixedOffset::east_opt(offset).ok_or_else(|| err("bad timezone"))?;
-    tz.from_local_datetime(&naive)
-        .single()
-        .ok_or_else(|| err("bad timezone"))
+    tz.from_local_datetime(&naive).single().ok_or_else(|| err("bad timezone"))
 }
 
 fn local_datetime(naive: NaiveDateTime) -> DateTime<FixedOffset> {
@@ -798,9 +720,7 @@ pub fn py_isoformat(t: &DateTime<FixedOffset>) -> String {
 /// Python `datetime.ctime()`: `"%s %s %2d %02d:%02d:%02d %04d"`, wall clock.
 pub fn py_ctime(t: &DateTime<FixedOffset>) -> String {
     const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     format!(
         "{} {} {:2} {:02}:{:02}:{:02} {:04}",
         DAYS[t.weekday().num_days_from_monday() as usize],

@@ -29,13 +29,8 @@ pub fn minio() -> Option<MinioEnv> {
 
 /// Runs a command from the oracle venv (original Python barman) and returns its output.
 pub fn oracle(cmd: &str, args: &[&str]) -> Output {
-    let bin: PathBuf = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/compat/oracle/venv/bin")
-        .join(cmd);
-    Command::new(&bin)
-        .args(args)
-        .output()
-        .unwrap_or_else(|e| panic!("failed to run oracle {}: {e}", bin.display()))
+    let bin: PathBuf = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/compat/oracle/venv/bin").join(cmd);
+    Command::new(&bin).args(args).output().unwrap_or_else(|e| panic!("failed to run oracle {}: {e}", bin.display()))
 }
 
 /// Gate for oracle (original Python barman) tests: `false` (skip) when
@@ -56,8 +51,5 @@ pub fn oracle_ready(imports: &str) -> bool {
 
 /// Path of a helper script in tests/compat/oracle.
 pub fn oracle_script(name: &str) -> String {
-    format!(
-        "{}/../../tests/compat/oracle/{name}",
-        env!("CARGO_MANIFEST_DIR")
-    )
+    format!("{}/../../tests/compat/oracle/{name}", env!("CARGO_MANIFEST_DIR"))
 }

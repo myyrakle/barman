@@ -271,9 +271,7 @@ impl<'a> Parser<'a> {
                 self.dict(depth)
             }
             Some('\'' | '"') => self.strings(),
-            Some('u' | 'U') if matches!(self.s[self.pos + 1..].chars().next(), Some('\'' | '"')) => {
-                self.strings()
-            }
+            Some('u' | 'U') if matches!(self.s[self.pos + 1..].chars().next(), Some('\'' | '"')) => self.strings(),
             Some(c) if c.is_ascii_digit() || c == '.' => self.number(false),
             Some(c @ ('-' | '+')) => {
                 self.pos += 1;
@@ -524,12 +522,8 @@ impl<'a> Parser<'a> {
             if clean.len() > 1 && clean.starts_with('0') && clean.chars().any(|c| c != '0') {
                 return Err(bad(self));
             }
-            let v: i64 = if neg {
-                format!("-{clean}").parse()
-            } else {
-                clean.parse()
-            }
-            .map_err(|_| self.err("int out of i64 range"))?;
+            let v: i64 = if neg { format!("-{clean}").parse() } else { clean.parse() }
+                .map_err(|_| self.err("int out of i64 range"))?;
             Ok(PyValue::Int(v))
         }
     }

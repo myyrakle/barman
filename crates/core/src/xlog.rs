@@ -85,10 +85,7 @@ fn parse_name(path: &str) -> Option<Parsed> {
         Kind::Wal
     } else if suffix == PARTIAL_EXTENSION {
         Kind::Partial
-    } else if let Some(off) = suffix
-        .strip_prefix('.')
-        .and_then(|s| s.strip_suffix(".backup"))
-    {
+    } else if let Some(off) = suffix.strip_prefix('.').and_then(|s| s.strip_suffix(".backup")) {
         if !is_hex(off, 8) {
             return None;
         }
@@ -234,9 +231,7 @@ pub fn previous_segment_name(segment: &str, xlog_segment_size: u64) -> Result<St
     let (tli, log, seg) = decode_wal_position(segment)?;
     let per_file = xlog_segments_per_file(xlog_segment_size)?;
     let (plog, pseg) = if seg == 0 {
-        let l = log.checked_sub(1).ok_or_else(|| {
-            XlogError::Invalid(format!("no segment precedes {segment}"))
-        })?;
+        let l = log.checked_sub(1).ok_or_else(|| XlogError::Invalid(format!("no segment precedes {segment}")))?;
         (l, per_file as u32)
     } else {
         (log, seg - 1)
@@ -248,9 +243,7 @@ pub fn next_segment_name(segment: &str, xlog_segment_size: u64) -> Result<String
     let (tli, log, seg) = decode_wal_position(segment)?;
     let per_file = xlog_segments_per_file(xlog_segment_size)?;
     let (nlog, nseg) = if seg as u64 == per_file {
-        let l = log.checked_add(1).ok_or_else(|| {
-            XlogError::Invalid(format!("no segment follows {segment}"))
-        })?;
+        let l = log.checked_add(1).ok_or_else(|| XlogError::Invalid(format!("no segment follows {segment}")))?;
         (l, 0)
     } else {
         (log, seg + 1)
@@ -337,11 +330,7 @@ pub fn location_to_xlogfile_name_offset(
 }
 
 /// Inverse of [`location_to_xlogfile_name_offset`].
-pub fn location_from_xlogfile_name_offset(
-    file_name: &str,
-    file_offset: u64,
-    xlog_segment_size: u64,
-) -> Result<String> {
+pub fn location_from_xlogfile_name_offset(file_name: &str, file_offset: u64, xlog_segment_size: u64) -> Result<String> {
     let (_, log, seg) = decode_wal_position(file_name)?;
     let loc = ((log as u64) << 32) + seg as u64 * xlog_segment_size + file_offset;
     Ok(format_lsn(loc))
@@ -350,10 +339,7 @@ pub fn location_from_xlogfile_name_offset(
 /// Pre-flight check of a WAL archive's content before archiving from
 /// `timeline` (`None`: archive must be empty). `existing_wals` are file names
 /// (or paths) found in the archive.
-pub fn check_archive_usable<S: AsRef<str>>(
-    existing_wals: &[S],
-    timeline: Option<i64>,
-) -> Result<()> {
+pub fn check_archive_usable<S: AsRef<str>>(existing_wals: &[S], timeline: Option<i64>) -> Result<()> {
     let Some(timeline) = timeline else {
         return if existing_wals.is_empty() {
             Ok(())
@@ -362,16 +348,13 @@ pub fn check_archive_usable<S: AsRef<str>>(
         };
     };
     if timeline < 1 {
-        return Err(XlogError::Command(format!(
-            "Cannot check WAL archive with malformed timeline {timeline}"
-        )));
+        return Err(XlogError::Command(format!("Cannot check WAL archive with malformed timeline {timeline}")));
     }
     let mut unexpected = 0usize;
     for wal in existing_wals {
         let wal = wal.as_ref();
-        let p = parse_name(wal).ok_or_else(|| {
-            XlogError::WalArchiveContent(format!("Unexpected file {wal} found in WAL archive"))
-        })?;
+        let p = parse_name(wal)
+            .ok_or_else(|| XlogError::WalArchiveContent(format!("Unexpected file {wal} found in WAL archive")))?;
         if timeline <= p.tli as i64 {
             unexpected += 1;
         }

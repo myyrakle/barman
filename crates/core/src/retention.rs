@@ -213,7 +213,8 @@ fn redundancy_report(
 /// occurrence and a nonexistent one with the DST offset).
 pub fn point_of_recoverability<Tz: TimeZone>(now: &DateTime<Tz>, days: i64) -> Result<DateTime<FixedOffset>, String> {
     let overflow = || "date value out of range".to_string();
-    let naive = now.naive_local().checked_sub_signed(Duration::try_days(days).ok_or_else(overflow)?).ok_or_else(overflow)?;
+    let naive =
+        now.naive_local().checked_sub_signed(Duration::try_days(days).ok_or_else(overflow)?).ok_or_else(overflow)?;
     if naive.year() < 1 {
         return Err(overflow());
     }
@@ -227,11 +228,8 @@ pub fn point_of_recoverability<Tz: TimeZone>(now: &DateTime<Tz>, days: i64) -> R
         }
         LocalResult::None => {
             // a gap: use the offset in effect after it
-            let after = tz
-                .from_local_datetime(&(naive + Duration::hours(3)))
-                .earliest()
-                .ok_or_else(overflow)?
-                .fixed_offset();
+            let after =
+                tz.from_local_datetime(&(naive + Duration::hours(3))).earliest().ok_or_else(overflow)?.fixed_offset();
             let off = *after.offset();
             Ok(off.from_utc_datetime(&(naive - Duration::seconds(i64::from(off.local_minus_utc())))))
         }
@@ -343,15 +341,33 @@ mod tests {
             RetentionPolicy::parse("Recovery Window Of 1 MONTHS"),
             Ok(RecoveryWindow { value: 1, unit: Unit::Months, days: 31 })
         );
-        assert_eq!(RetentionPolicy::parse("RECOVERY WINDOW OF 14d").unwrap_err(), PolicyError::Invalid("Cannot parse option retention_policy: RECOVERY WINDOW OF 14d".into()));
-        for bad in ["", "REDUNDANCY", "REDUNDANCY -1", "REDUNDANCY 1 2", "RECOVERY WINDOW OF 7 YEARS", "RECOVERY WINDOW 7 DAYS", "REDUNDANCY 1.5", "RECOVERY WINDOW OF 7 DAYSS"] {
+        assert_eq!(
+            RetentionPolicy::parse("RECOVERY WINDOW OF 14d").unwrap_err(),
+            PolicyError::Invalid("Cannot parse option retention_policy: RECOVERY WINDOW OF 14d".into())
+        );
+        for bad in [
+            "",
+            "REDUNDANCY",
+            "REDUNDANCY -1",
+            "REDUNDANCY 1 2",
+            "RECOVERY WINDOW OF 7 YEARS",
+            "RECOVERY WINDOW 7 DAYS",
+            "REDUNDANCY 1.5",
+            "RECOVERY WINDOW OF 7 DAYSS",
+        ] {
             assert!(matches!(RetentionPolicy::parse(bad), Err(PolicyError::Invalid(_))), "{bad}");
         }
         assert!(matches!(RetentionPolicy::parse("main"), Err(PolicyError::Other(_))));
         assert!(matches!(RetentionPolicy::parse("RECOVERY WINDOW OF 142857143 WEEKS"), Err(PolicyError::Other(_))));
         assert!(RetentionPolicy::parse("RECOVERY WINDOW OF 142857142 WEEKS").is_ok());
-        assert_eq!(RetentionPolicy::parse("REDUNDANCY 99999999999999999999999999999999999999999"), Ok(Redundancy(u128::MAX)));
-        assert_eq!(RetentionPolicy::parse("recovery window of 3 months").unwrap().to_string(), "RECOVERY WINDOW OF 3 MONTHS");
+        assert_eq!(
+            RetentionPolicy::parse("REDUNDANCY 99999999999999999999999999999999999999999"),
+            Ok(Redundancy(u128::MAX))
+        );
+        assert_eq!(
+            RetentionPolicy::parse("recovery window of 3 months").unwrap().to_string(),
+            "RECOVERY WINDOW OF 3 MONTHS"
+        );
     }
 
     #[test]
@@ -409,7 +425,12 @@ mod tests {
         // the keep counts as one of the redundancy
         assert_eq!(
             statuses(&r),
-            vec![("20261101T000000", "OBSOLETE"), ("20261105T000000", "OBSOLETE"), ("20261108T000000", "-"), ("20261110T000000", "KEEP:STANDALONE")]
+            vec![
+                ("20261101T000000", "OBSOLETE"),
+                ("20261105T000000", "OBSOLETE"),
+                ("20261108T000000", "-"),
+                ("20261110T000000", "KEEP:STANDALONE")
+            ]
         );
         let r = RetentionPolicy::Redundancy(0).backup_report(&backups, &keeps, 2, "s", &now()).unwrap();
         assert_eq!(r["20261105T000000"], RetentionStatus::Valid);
@@ -426,7 +447,8 @@ mod tests {
 
     #[test]
     fn report_errors_like_python() {
-        let mut backups: BTreeMap<_, _> = [backup("20261101T000000", STATUS_DONE, "2026-11-01 00:10:00+00:00")].into_iter().collect();
+        let mut backups: BTreeMap<_, _> =
+            [backup("20261101T000000", STATUS_DONE, "2026-11-01 00:10:00+00:00")].into_iter().collect();
         let keeps = HashMap::new();
         let p = RetentionPolicy::parse("RECOVERY WINDOW OF 7 DAYS").unwrap();
         // incremental backups are skipped

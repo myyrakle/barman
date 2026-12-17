@@ -19,7 +19,8 @@ const NAME: &str = "barman-cloud-backup";
 const WHAT: &str = "Barman cloud backup";
 
 /// `utils.RESERVED_BACKUP_IDS`.
-const RESERVED_BACKUP_IDS: &[&str] = &["latest", "last", "oldest", "first", "last-failed", "latest-full", "last-full", "auto"];
+const RESERVED_BACKUP_IDS: &[&str] =
+    &["latest", "last", "oldest", "first", "last-failed", "latest-full", "last-full", "auto"];
 
 /// Python `int(str)` for the option checkers (whitespace, sign, underscores).
 fn py_int(v: &str) -> Option<i64> {
@@ -29,7 +30,12 @@ fn py_int(v: &str) -> Option<i64> {
         Some(b'+') => (false, &s[1..]),
         _ => (false, s),
     };
-    if d.is_empty() || d.starts_with('_') || d.ends_with('_') || d.contains("__") || !d.chars().all(|c| c.is_ascii_digit() || c == '_') {
+    if d.is_empty()
+        || d.starts_with('_')
+        || d.ends_with('_')
+        || d.contains("__")
+        || !d.chars().all(|c| c.is_ascii_digit() || c == '_')
+    {
         return None;
     }
     let n: i64 = d.replace('_', "").parse().ok()?;
@@ -160,33 +166,82 @@ fn command() -> Command {
     }
     cmd = cmd
         .group(ArgGroup::new("compression").args(["gzip", "bzip2", "snappy", "lz4", "zstd"]).multiple(false))
-        .arg(Arg::new("host").short('h').long("host")
-            .help("host or Unix socket for PostgreSQL connection (default: libpq settings)"))
+        .arg(
+            Arg::new("host")
+                .short('h')
+                .long("host")
+                .help("host or Unix socket for PostgreSQL connection (default: libpq settings)"),
+        )
         .arg(Arg::new("port").short('p').long("port").help("port for PostgreSQL connection (default: libpq settings)"))
-        .arg(Arg::new("user").short('U').long("user")
-            .help("user name for PostgreSQL connection (default: libpq settings)"))
-        .arg(Arg::new("immediate_checkpoint").long("immediate-checkpoint").action(ArgAction::SetTrue)
-            .help("forces the initial checkpoint to be done as quickly as possible"))
-        .arg(Arg::new("jobs").short('J').long("jobs").default_value("2").value_parser(|v: &str| check_positive(v))
-            .help("number of parallel uploads to cloud storage (default: 2)"))
-        .arg(Arg::new("keepalive_interval").long("keepalive-interval").default_value("60")
-            .value_parser(|v: &str| check_non_negative(v))
-            .help("an interval, in seconds, at which a heartbeat query is sent to the PostgreSQL server to keep \
-                   the connection alive during the upload phase (default: 60)"))
-        .arg(Arg::new("max_archive_size").short('S').long("max-archive-size").default_value("100GB")
-            .value_parser(|v: &str| check_size(v))
-            .help("maximum size of an archive when uploading to cloud storage (default: 100GB)"))
-        .arg(Arg::new("min_chunk_size").long("min-chunk-size").value_parser(|v: &str| check_size(v))
-            .help("minimum size of an individual chunk when uploading to cloud storage (default: 5MB)"))
-        .arg(Arg::new("dbname").short('d').long("dbname").default_value("postgres")
-            .help("Database name or conninfo string for Postgres connection (default: postgres)"))
-        .arg(Arg::new("name").short('n').long("name").value_parser(|v: &str| check_backup_name(v))
-            .help("a name which can be used to reference this backup in commands such as barman-cloud-restore \
-                   and barman-cloud-backup-delete"))
-        .arg(Arg::new("tag").long("tag").action(ArgAction::Append).conflicts_with("tags")
-            .help("Tag to be added to all uploaded files in cloud storage"))
-        .arg(Arg::new("encryption").short('e').long("encryption").value_parser(["AES256", "aws:kms"])
-            .help("S3 server-side encryption (not supported)"));
+        .arg(
+            Arg::new("user")
+                .short('U')
+                .long("user")
+                .help("user name for PostgreSQL connection (default: libpq settings)"),
+        )
+        .arg(
+            Arg::new("immediate_checkpoint")
+                .long("immediate-checkpoint")
+                .action(ArgAction::SetTrue)
+                .help("forces the initial checkpoint to be done as quickly as possible"),
+        )
+        .arg(
+            Arg::new("jobs")
+                .short('J')
+                .long("jobs")
+                .default_value("2")
+                .value_parser(|v: &str| check_positive(v))
+                .help("number of parallel uploads to cloud storage (default: 2)"),
+        )
+        .arg(
+            Arg::new("keepalive_interval")
+                .long("keepalive-interval")
+                .default_value("60")
+                .value_parser(|v: &str| check_non_negative(v))
+                .help(
+                    "an interval, in seconds, at which a heartbeat query is sent to the PostgreSQL server to keep \
+                   the connection alive during the upload phase (default: 60)",
+                ),
+        )
+        .arg(
+            Arg::new("max_archive_size")
+                .short('S')
+                .long("max-archive-size")
+                .default_value("100GB")
+                .value_parser(|v: &str| check_size(v))
+                .help("maximum size of an archive when uploading to cloud storage (default: 100GB)"),
+        )
+        .arg(
+            Arg::new("min_chunk_size")
+                .long("min-chunk-size")
+                .value_parser(|v: &str| check_size(v))
+                .help("minimum size of an individual chunk when uploading to cloud storage (default: 5MB)"),
+        )
+        .arg(
+            Arg::new("dbname")
+                .short('d')
+                .long("dbname")
+                .default_value("postgres")
+                .help("Database name or conninfo string for Postgres connection (default: postgres)"),
+        )
+        .arg(Arg::new("name").short('n').long("name").value_parser(|v: &str| check_backup_name(v)).help(
+            "a name which can be used to reference this backup in commands such as barman-cloud-restore \
+                   and barman-cloud-backup-delete",
+        ))
+        .arg(
+            Arg::new("tag")
+                .long("tag")
+                .action(ArgAction::Append)
+                .conflicts_with("tags")
+                .help("Tag to be added to all uploaded files in cloud storage"),
+        )
+        .arg(
+            Arg::new("encryption")
+                .short('e')
+                .long("encryption")
+                .value_parser(["AES256", "aws:kms"])
+                .help("S3 server-side encryption (not supported)"),
+        );
     for (id, long, help) in UNSUPPORTED {
         let mut a = Arg::new(*id).long(*long).help(format!("{help} (not supported)"));
         if *id == "snapshot_disk" {
@@ -358,8 +413,22 @@ mod tests {
     #[test]
     fn parses_cnpg_style_args() {
         let m = command()
-            .try_get_matches_from([NAME, "--user", "postgres", "--name", "backup-1", "--zstd", "--jobs", "4",
-                "--endpoint-url", "http://m:9000", "--cloud-provider", "aws-s3", "s3://b/p", "srv"])
+            .try_get_matches_from([
+                NAME,
+                "--user",
+                "postgres",
+                "--name",
+                "backup-1",
+                "--zstd",
+                "--jobs",
+                "4",
+                "--endpoint-url",
+                "http://m:9000",
+                "--cloud-provider",
+                "aws-s3",
+                "s3://b/p",
+                "srv",
+            ])
             .unwrap();
         assert!(m.get_flag("zstd"));
         assert_eq!(*m.get_one::<i64>("jobs").unwrap(), 4);

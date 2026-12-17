@@ -171,9 +171,7 @@ pub async fn run_backup(cfg: BackupConfig) -> Result<String, BackupError> {
             cfg.conninfo
         )));
     }
-    let pg = PgConn::connect(&cfg.conninfo, APPLICATION_NAME)
-        .await
-        .map_err(|e| BackupError::Connect(e.0))?;
+    let pg = PgConn::connect(&cfg.conninfo, APPLICATION_NAME).await.map_err(|e| BackupError::Connect(e.0))?;
 
     // CloudBackupUploader.backup()
     let backup_id = Local::now().format("%Y%m%dT%H%M%S").to_string();
@@ -192,17 +190,8 @@ pub async fn run_backup(cfg: BackupConfig) -> Result<String, BackupError> {
         )));
     }
 
-    let mut ctx = Ctx {
-        cfg,
-        store,
-        pg,
-        info,
-        part_size,
-        max_archive_size,
-        controller_start,
-        copy_start: now_tz(),
-        copy: None,
-    };
+    let mut ctx =
+        Ctx { cfg, store, pg, info, part_size, max_archive_size, controller_start, copy_start: now_tz(), copy: None };
     ctx.coordinate_backup().await?;
     Ok(backup_id)
 }
@@ -398,10 +387,9 @@ impl Ctx {
                 .filter_map(|k| self.info.raw(k).filter(|v| !v.is_empty()).map(|v| (k.to_string(), v)))
                 .collect(),
             included_files: match self.info.literal("included_files")? {
-                Some(PyValue::List(v)) => v
-                    .into_iter()
-                    .filter_map(|x| if let PyValue::Str(s) = x { Some(s) } else { None })
-                    .collect(),
+                Some(PyValue::List(v)) => {
+                    v.into_iter().filter_map(|x| if let PyValue::Str(s) = x { Some(s) } else { None }).collect()
+                }
                 _ => vec![],
             },
         };
@@ -409,7 +397,8 @@ impl Ctx {
             let r = plan.run(&mut ctl);
             (ctl, r)
         });
-        self.copy = Some(Copy { consumer: Some(consumer), cancel: cancel_tx, producer: Some(producer), controller: None });
+        self.copy =
+            Some(Copy { consumer: Some(consumer), cancel: cancel_tx, producer: Some(producer), controller: None });
         let copy = self.copy.as_mut().unwrap();
         let res = copy.producer.as_mut().unwrap().await;
         copy.producer = None;
@@ -493,7 +482,12 @@ impl Ctx {
 
 /// `PostgresKeepAlive(raise_exception=True)`: a heartbeat right away, then
 /// every `interval` seconds; a failed heartbeat reports the connection lost.
-async fn keepalive(hb: crate::pg::Heartbeat, interval: u64, mut stop: oneshot::Receiver<()>, lost: oneshot::Sender<()>) {
+async fn keepalive(
+    hb: crate::pg::Heartbeat,
+    interval: u64,
+    mut stop: oneshot::Receiver<()>,
+    lost: oneshot::Sender<()>,
+) {
     loop {
         if hb.send().await.is_err() {
             let _ = lost.send(());

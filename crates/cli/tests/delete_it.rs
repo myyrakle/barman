@@ -130,7 +130,10 @@ fn objects(cat: &Catalog) -> Vec<(String, Vec<u8>)> {
                 let ext = ["", ".gz", ".zst", ".bz2"][(seg % 4) as usize];
                 out.push((format!("{SERVER}/wals/{tli:08X}{log:08X}/{}{ext}", wal(*tli, log, seg)), b"w".to_vec()));
             }
-            out.push((format!("{SERVER}/wals/{tli:08X}{log:08X}/{}.00000028.backup", wal(*tli, log, 0x10)), b"w".to_vec()));
+            out.push((
+                format!("{SERVER}/wals/{tli:08X}{log:08X}/{}.00000028.backup", wal(*tli, log, 0x10)),
+                b"w".to_vec(),
+            ));
         }
     }
     for k in &cat.extra_wals {
@@ -399,7 +402,10 @@ fn python_list(endpoint: &str, u: &str, fmt: &str) -> String {
 }
 
 fn rust_list(endpoint: &str, u: &str, fmt: &str) -> String {
-    let o = Command::new(BIN).args(["barman-cloud-backup-list", "--endpoint-url", endpoint, "--format", fmt, u, SERVER]).output().unwrap();
+    let o = Command::new(BIN)
+        .args(["barman-cloud-backup-list", "--endpoint-url", endpoint, "--format", fmt, u, SERVER])
+        .output()
+        .unwrap();
     assert_eq!(code(&o), 0, "{}", stderr(&o));
     String::from_utf8(o.stdout).unwrap()
 }
@@ -479,7 +485,9 @@ fn start_proxy(upstream: &str) -> FailProxy {
 }
 
 fn error_response(client: &mut TcpStream, status: &str, code: &str, message: &str) -> std::io::Result<()> {
-    let xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>{code}</Code><Message>{message}</Message></Error>");
+    let xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>{code}</Code><Message>{message}</Message></Error>"
+    );
     write!(
         client,
         "HTTP/1.1 {status}\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{xml}",
@@ -518,13 +526,18 @@ fn proxy_one(client: TcpStream, up: &str, st: &ProxyState) -> std::io::Result<()
     if is_bulk {
         st.seen.lock().unwrap().push((head.clone(), body.clone()));
         if st.md5.load(std::sync::atomic::Ordering::SeqCst) {
-            return error_response(&mut client, "400 Bad Request", "MissingContentMD5", "Missing required header for this request: Content-Md5.");
+            return error_response(
+                &mut client,
+                "400 Bad Request",
+                "MissingContentMD5",
+                "Missing required header for this request: Content-Md5.",
+            );
         }
     }
     let marker = st.marker.lock().unwrap().clone();
-    let hit = marker.as_deref().is_some_and(|m| {
-        (is_bulk && String::from_utf8_lossy(&body).contains(m)) || (is_single && head[0].contains(m))
-    });
+    let hit = marker
+        .as_deref()
+        .is_some_and(|m| (is_bulk && String::from_utf8_lossy(&body).contains(m)) || (is_single && head[0].contains(m)));
     if hit {
         return error_response(&mut client, "403 Forbidden", "AccessDenied", "Access Denied.");
     }
@@ -589,7 +602,12 @@ fn failure_midway_matches_python() {
         // never a listed backup with missing data
         for id in &ids {
             if lr.contains(&format!("srv/base/{id}/backup.info")) {
-                assert!(lr.contains(&format!("srv/base/{id}/data.tar.gz")) || what.starts_with("data") || what == "backup.info", "{what}: {id}");
+                assert!(
+                    lr.contains(&format!("srv/base/{id}/data.tar.gz"))
+                        || what.starts_with("data")
+                        || what == "backup.info",
+                    "{what}: {id}"
+                );
             }
         }
         if what.starts_with("data") {
@@ -682,7 +700,12 @@ fn missing_content_md5_fallback_matches_python() {
         .collect();
     let cases: Vec<(&str, Option<String>, Vec<&str>, i32)> = vec![
         ("all ok", None, vec!["-r", "REDUNDANCY 1", "--batch-size", "2"], 0),
-        ("single data delete fails", Some(format!("{}/data_0001", ids[1])), vec!["-r", "REDUNDANCY 1", "--batch-size", "2"], 1),
+        (
+            "single data delete fails",
+            Some(format!("{}/data_0001", ids[1])),
+            vec!["-r", "REDUNDANCY 1", "--batch-size", "2"],
+            1,
+        ),
         ("single wal delete fails", Some(wal(1, 2, 0x0E)), vec!["-r", "REDUNDANCY 4"], 0),
         ("prefix delete fails", Some(wal(1, 0, 0x0F)), vec!["-r", "REDUNDANCY 4"], 4),
     ];
@@ -701,7 +724,11 @@ fn missing_content_md5_fallback_matches_python() {
         assert!(lr.len() < objs.len(), "{what}: the fallback deleted nothing");
         if what == "all ok" {
             for id in &ids[..4] {
-                assert!(!lr.contains(&format!("srv/base/{id}/backup.info")) && !lr.contains(&format!("srv/base/{id}/data.tar.gz")), "{id}");
+                assert!(
+                    !lr.contains(&format!("srv/base/{id}/backup.info"))
+                        && !lr.contains(&format!("srv/base/{id}/data.tar.gz")),
+                    "{id}"
+                );
             }
         }
         println!("{what}: exit {} | left {}", code(&r), lr.len());

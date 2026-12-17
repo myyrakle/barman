@@ -25,10 +25,12 @@ use bytes::Bytes;
 use tokio::sync::{mpsc, watch};
 
 use crate::catalog::join;
-use crate::compression::{encoder, Compression, CompressWriter};
+use crate::compression::{encoder, CompressWriter, Compression};
 use crate::log;
 use crate::pyliteral::PyValue;
-use crate::s3::{CloudError, MultipartWriter, Store, UploadStats, MAX_ARCHIVE_SIZE, MAX_CHUNKS_PER_FILE, MIN_CHUNK_SIZE};
+use crate::s3::{
+    CloudError, MultipartWriter, Store, UploadStats, MAX_ARCHIVE_SIZE, MAX_CHUNKS_PER_FILE, MIN_CHUNK_SIZE,
+};
 use crate::tar_write::TarStream;
 
 /// Size of the data messages sent to the uploader.
@@ -91,7 +93,13 @@ impl ChanSink {
     fn new(tx: mpsc::Sender<Msg>, name: &str, key: String, dead: Arc<AtomicBool>) -> (Self, Arc<AtomicU64>) {
         let written = Arc::new(AtomicU64::new(0));
         (
-            ChanSink { tx, start: Some((name.to_string(), key)), buf: Vec::with_capacity(CHUNK), written: written.clone(), dead },
+            ChanSink {
+                tx,
+                start: Some((name.to_string(), key)),
+                buf: Vec::with_capacity(CHUNK),
+                written: written.clone(),
+                dead,
+            },
             written,
         )
     }
@@ -210,7 +218,8 @@ impl UploadController {
             self.open = Some(Open { tar: TarStream::new(w), part: Part { name: name.to_string(), index, written } });
         }
         let max = self.max_archive_size;
-        let (tx, prefix, compression, dead) = (self.tx.clone(), self.key_prefix.clone(), self.compression, self.dead.clone());
+        let (tx, prefix, compression, dead) =
+            (self.tx.clone(), self.key_prefix.clone(), self.compression, self.dead.clone());
         let parts = &mut self.parts;
         let open = self.open.as_mut().unwrap();
         rollover(&mut open.tar, &mut open.part, max, &tx, &prefix, compression, &dead, parts)?;
@@ -243,7 +252,8 @@ impl UploadController {
             .map_err(|e| io::Error::new(e.kind(), format!("cannot read {label} directory '{}': {e}", src.display())))?;
         self.get_tar(dst)?;
         let max = self.max_archive_size;
-        let (tx, prefix, compression, dead) = (self.tx.clone(), self.key_prefix.clone(), self.compression, self.dead.clone());
+        let (tx, prefix, compression, dead) =
+            (self.tx.clone(), self.key_prefix.clone(), self.compression, self.dead.clone());
         let parts = &mut self.parts;
         let Open { tar, part } = self.open.as_mut().unwrap();
         tar.add_dir_tree_with(src, "", exclude, include, &mut |t: &mut Tar| {
@@ -497,7 +507,11 @@ mod tests {
 
     /// Runs `f` with a controller whose messages are collected per archive:
     /// `(name, key, compressed bytes)`.
-    fn collect(f: impl FnOnce(&mut UploadController) -> io::Result<()>, c: Compression, max: u64) -> Vec<(String, String, Vec<u8>)> {
+    fn collect(
+        f: impl FnOnce(&mut UploadController) -> io::Result<()>,
+        c: Compression,
+        max: u64,
+    ) -> Vec<(String, String, Vec<u8>)> {
         let (tx, mut rx) = mpsc::channel(CHANNEL_DEPTH);
         let reader = std::thread::spawn(move || {
             let mut out: Vec<(String, String, Vec<u8>)> = Vec::new();
@@ -534,7 +548,8 @@ mod tests {
     }
 
     fn tree() -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("bcrs-upload-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let d =
+            std::env::temp_dir().join(format!("bcrs-upload-{}-{:?}", std::process::id(), std::thread::current().id()));
         let _ = std::fs::remove_dir_all(&d);
         for i in 0..20 {
             let sub = d.join(format!("dir{i}"));
@@ -627,7 +642,11 @@ mod tests {
         UploadStats {
             start_time: at(a),
             end_time: at(b),
-            parts: parts.iter().enumerate().map(|(i, (x, y))| (i as u32 + 1, (at(*x), at(*y)))).collect::<BTreeMap<_, _>>(),
+            parts: parts
+                .iter()
+                .enumerate()
+                .map(|(i, (x, y))| (i as u32 + 1, (at(*x), at(*y))))
+                .collect::<BTreeMap<_, _>>(),
             size: 0,
             verified_part_sizes: vec![],
         }
