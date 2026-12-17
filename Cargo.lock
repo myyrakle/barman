@@ -557,8 +557,10 @@ dependencies = [
  "barman-cloud-core",
  "bytes",
  "clap",
+ "flate2",
  "serde_json",
  "tokio",
+ "zstd",
 ]
 
 [[package]]

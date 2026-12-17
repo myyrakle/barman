@@ -65,7 +65,7 @@ pub struct Catalog {
 }
 
 /// `os.path.join` for key components (empty components are skipped).
-fn join(parts: &[&str]) -> String {
+pub fn join(parts: &[&str]) -> String {
     let mut out = String::new();
     for p in parts.iter().filter(|p| !p.is_empty()) {
         if p.starts_with('/') {

@@ -278,6 +278,24 @@ impl Store {
         }
     }
 
+    /// `S3CloudInterface._create_bucket`: private ACL, location constraint
+    /// outside us-east-1.
+    pub async fn create_bucket(&self) -> Result<()> {
+        use aws_sdk_s3::types::{BucketCannedAcl, BucketLocationConstraint, CreateBucketConfiguration};
+        let region = self.client.config().region().map(|r| r.to_string()).unwrap_or_else(|| "us-east-1".into());
+        crate::log::info(&format!("Bucket '{}' does not exist, creating it on region '{region}'", self.bucket()));
+        let mut req = self.client.create_bucket().bucket(self.bucket()).acl(BucketCannedAcl::Private);
+        if region != "us-east-1" {
+            req = req.create_bucket_configuration(
+                CreateBucketConfiguration::builder()
+                    .location_constraint(BucketLocationConstraint::from(region.as_str()))
+                    .build(),
+            );
+        }
+        req.send().await.map_err(|e| classify("create bucket", e))?;
+        Ok(())
+    }
+
     /// Lists keys under `prefix`. With a delimiter, common prefixes are
     /// returned as entries with a trailing-delimiter key and size 0.
     pub async fn list(&self, prefix: &str, delimiter: Option<&str>) -> Result<Vec<Entry>> {
