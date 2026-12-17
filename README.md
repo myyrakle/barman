@@ -12,11 +12,28 @@ licensed GPL-3.0-or-later.
 ## Compatibility tests
 
 Integration tests compare against the original Python barman (the "oracle")
-and run only when `BARMAN_RS_IT=1`:
+and run only when `BARMAN_RS_IT=1` (otherwise each prints
+`SKIPPED (BARMAN_RS_IT unset): <test>` to stderr):
 
-    make compat-up oracle-venv
-    . tests/compat/env.sh
-    cargo test --workspace
+    make test-it        # stack + oracle venv + harness binary + all tests
     make compat-down
+
+or step by step: `make it-image compat-up oracle-venv`, `. tests/compat/env.sh`,
+`cargo test --workspace`. CI (`.github/workflows/ci.yml`) runs fmt, clippy,
+unit tests and `make test-it`.
+
+## S3 behaviour
+
+- Timeouts: connect 10 s; read 60 s or `--read-timeout`; requests with a body
+  (PutObject, UploadPart) get `read + size / 256 KiB/s` (30 s steps) since the
+  SDK's read timeout includes sending the body; per-attempt cap = connect +
+  read + 10 s.
+- Retries: standard mode, 10 attempts per request with 1-20 s exponential
+  backoff (`BARMAN_RS_S3_MAX_ATTEMPTS`, 1-100). Invalid values exit 3.
+- zstd backups: `BARMAN_RS_ZSTD_LEVEL` (default 3), `BARMAN_RS_ZSTD_THREADS`
+  (default 4), validated before connecting.
+
+Benchmarks: `make bench-gzip` (gzip vs Python zlib) and
+`tests/bench/backup_bench.sh <rev-a> <rev-b>` (backup throughput of two revisions).
 
 Ports: PostgreSQL 17 on 55433, MinIO on 59000 (console 59001), bucket `test`.
