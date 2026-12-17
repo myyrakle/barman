@@ -1,8 +1,27 @@
 services:
+  # PostgreSQL 17 + original barman (oracle venv at /opt/oracle) + the Rust
+  # binary (bind-mounted from ./pg/bin, built by `make it-bin`). Both tools run
+  # inside this container via `docker exec` so they read the same PGDATA.
   postgres:
-    image: postgres:17
+    build: ./pg
+    image: barman-rs-it-pg
     environment:
       POSTGRES_PASSWORD: postgres
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+      AWS_DEFAULT_REGION: us-east-1
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=/usr/local/bin/archive-wal.sh %p
+      - -c
+      - archive_timeout=60
+    volumes:
+      - ./pg/bin:/opt/barman-rs/bin:ro
     ports:
       - "55433:5432"
     healthcheck:
