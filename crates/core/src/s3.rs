@@ -87,6 +87,8 @@ fn error_code<E: ProvideErrorMetadata, R>(e: &SdkError<E, R>) -> Option<String> 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeleteFailure {
     pub key: String,
+    /// Error code; empty for a non-service error (timeout, connection) of
+    /// the one-object fallback, whose `message` then holds the error chain.
     pub code: String,
     pub message: String,
     /// `false` when it comes from the one-object-at-a-time fallback.
@@ -184,32 +186,124 @@ fn tagging(tags: &[(String, String)]) -> Option<String> {
     }
 }
 
+/// Environment variable overriding the number of attempts per S3 request.
+pub const ENV_MAX_ATTEMPTS: &str = "BARMAN_RS_S3_MAX_ATTEMPTS";
+/// Attempts per S3 request (first try included) unless [`ENV_MAX_ATTEMPTS`] is set.
+/// A 900 GiB backup is ~45k parts: one part that runs out of attempts fails it.
+pub const DEFAULT_MAX_ATTEMPTS: u32 = 10;
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// boto3's default read timeout, used when `--read-timeout` is not given.
+pub const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(60);
+/// Slowest sustained upload rate (bytes/s) an attempt with a request body is
+/// allowed before it is timed out and retried.
+pub const MIN_UPLOAD_RATE: u64 = 256 << 10;
+
+/// `BARMAN_RS_S3_MAX_ATTEMPTS`: an integer in 1..=100 (default 10).
+pub fn max_attempts_from_env() -> std::result::Result<u32, CliError> {
+    parse_max_attempts(std::env::var(ENV_MAX_ATTEMPTS).ok().as_deref())
+}
+
+fn parse_max_attempts(v: Option<&str>) -> std::result::Result<u32, CliError> {
+    match v {
+        None => Ok(DEFAULT_MAX_ATTEMPTS),
+        Some(v) => match v.trim().parse::<u32>() {
+            Ok(n) if (1..=100).contains(&n) => Ok(n),
+            _ => {
+                Err(CliError::new(format!("Invalid value for {ENV_MAX_ATTEMPTS}: {v:?} (expected an integer 1..100)")))
+            }
+        },
+    }
+}
+
+/// Standard retry mode: exponential backoff with jitter (1 s initial, 20 s
+/// max); 5xx, throttling, timeouts and connection errors are retried. Request
+/// bodies are in-memory `Bytes`, so a retried part re-sends the same bytes.
+fn retry_config(max_attempts: u32) -> aws_config::retry::RetryConfig {
+    aws_config::retry::RetryConfig::standard()
+        .with_max_attempts(max_attempts)
+        .with_initial_backoff(Duration::from_secs(1))
+        .with_max_backoff(Duration::from_secs(20))
+}
+
+/// Request timeouts. The SDK's "read timeout" runs from sending the request
+/// until the response headers arrive, so it includes uploading the body
+/// (unlike boto3's per-recv socket timeout): requests with a body get
+/// `read + len / MIN_UPLOAD_RATE` instead. Stalled bodies (no bytes moving
+/// for 5 s) are cut short by the SDK's stalled-stream protection, and the
+/// download of a GetObject body is not covered by these timeouts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Timeouts {
+    pub read: Duration,
+}
+
+impl Timeouts {
+    pub fn new(read_timeout: Option<u64>) -> Timeouts {
+        Timeouts { read: read_timeout.map_or(DEFAULT_READ_TIMEOUT, Duration::from_secs) }
+    }
+
+    fn config(connect: Duration, read: Duration) -> aws_config::timeout::TimeoutConfig {
+        aws_config::timeout::TimeoutConfig::builder()
+            .connect_timeout(connect)
+            .read_timeout(read)
+            // DNS + connect + TLS + read, with some slack.
+            .operation_attempt_timeout(connect + read + Duration::from_secs(10))
+            .build()
+    }
+
+    /// Requests without a (large) body.
+    pub fn base(&self) -> aws_config::timeout::TimeoutConfig {
+        Self::config(CONNECT_TIMEOUT, self.read)
+    }
+
+    /// Requests sending a `len` bytes body (PutObject, UploadPart). The
+    /// allowance is rounded up to 30 s steps: the SDK keeps one connection
+    /// pool per distinct timeout, so few distinct values keep connections reused.
+    pub fn upload(&self, len: usize) -> aws_config::timeout::TimeoutConfig {
+        let extra = (len as u64).div_ceil(MIN_UPLOAD_RATE).div_ceil(30) * 30;
+        Self::config(CONNECT_TIMEOUT, self.read + Duration::from_secs(extra))
+    }
+
+    fn upload_override(&self, len: usize) -> aws_sdk_s3::config::Builder {
+        aws_sdk_s3::config::Builder::new().timeout_config(self.upload(len))
+    }
+}
+
 #[derive(Clone)]
 pub struct Store {
     client: Client,
     pub target: S3Target,
     default_tags: Vec<(String, String)>,
     jobs: usize,
+    timeouts: Timeouts,
 }
 
 impl Store {
     pub async fn new(args: &CloudArgs, jobs: usize) -> std::result::Result<Store, CloudError> {
         let target = S3Target::parse(&args.destination).map_err(|e| CloudError::Other(e.to_string()))?;
+        let max_attempts = max_attempts_from_env().map_err(|e| CloudError::Other(e.to_string()))?;
+        let timeouts = Timeouts::new(args.read_timeout);
         let region = aws_config::meta::region::RegionProviderChain::default_provider().or_else("us-east-1");
         let mut loader = aws_config::defaults(aws_config::BehaviorVersion::latest()).region(region);
         if let Some(p) = &args.aws_profile {
             loader = loader.profile_name(p);
         }
-        let mut timeout = aws_config::timeout::TimeoutConfig::builder();
-        if let Some(rt) = args.read_timeout {
-            timeout = timeout.read_timeout(Duration::from_secs(rt));
-        }
-        loader = loader.timeout_config(timeout.build());
+        // An explicit TimeoutConfig replaces the BehaviorVersion default
+        // (connect only), so every timeout is set here.
+        loader = loader.timeout_config(timeouts.base()).retry_config(retry_config(max_attempts));
         let conf = loader.load().await;
         let mut b = aws_sdk_s3::config::Builder::from(&conf)
             // R2 does not accept the aws-chunked trailing checksums sent by default.
             .request_checksum_calculation(aws_sdk_s3::config::RequestChecksumCalculation::WhenRequired)
-            .response_checksum_validation(aws_sdk_s3::config::ResponseChecksumValidation::WhenRequired);
+            .response_checksum_validation(aws_sdk_s3::config::ResponseChecksumValidation::WhenRequired)
+            // One backup sends tens of thousands of requests: the default retry
+            // quota (500 tokens, 5-10 per retry) would stop retrying after a
+            // burst of transient errors. Every request is still bounded by
+            // `max_attempts`.
+            .retry_partition(
+                aws_sdk_s3::config::retry::RetryPartition::custom("barman-cloud")
+                    .token_bucket(aws_sdk_s3::config::retry::TokenBucket::unlimited())
+                    .build(),
+            );
         if let Some(ep) = &args.endpoint_url {
             b = b.endpoint_url(ep);
         }
@@ -218,7 +312,13 @@ impl Store {
         if style == Some("path") || (args.endpoint_url.is_some() && style != Some("virtual")) {
             b = b.force_path_style(true);
         }
-        Ok(Store { client: Client::from_conf(b.build()), target, default_tags: args.tags.clone(), jobs: jobs.max(1) })
+        Ok(Store {
+            client: Client::from_conf(b.build()),
+            target,
+            default_tags: args.tags.clone(),
+            jobs: jobs.max(1),
+            timeouts,
+        })
     }
 
     fn tags_for<'a>(&'a self, over: Option<&'a [(String, String)]>) -> &'a [(String, String)] {
@@ -259,7 +359,7 @@ impl Store {
             if absent {
                 req = req.if_none_match("*");
             }
-            match req.send().await {
+            match req.customize().config_override(self.timeouts.upload_override(bytes.len())).send().await {
                 Ok(_) => return Ok(()),
                 Err(e) => match error_code(&e).as_deref() {
                     Some("PreconditionFailed") => {
@@ -374,34 +474,13 @@ impl Store {
         Ok(out)
     }
 
+    /// Deletes `keys` in batches of at most 1000 through [`delete_batch`](Self::delete_batch)
+    /// (Content-MD5, MissingContentMD5 fallback); the first per-object
+    /// failure is returned as an error.
     pub async fn delete_many(&self, keys: &[String]) -> Result<()> {
         for batch in keys.chunks(MAX_DELETE_BATCH_SIZE) {
-            let objs = batch
-                .iter()
-                .map(|k| ObjectIdentifier::builder().key(k).build().map_err(|e| CloudError::Other(e.to_string())))
-                .collect::<Result<Vec<_>>>()?;
-            let del = Delete::builder()
-                .set_objects(Some(objs))
-                .quiet(true)
-                .build()
-                .map_err(|e| CloudError::Other(e.to_string()))?;
-            let r = self
-                .client
-                .delete_objects()
-                .bucket(self.bucket())
-                .delete(del)
-                .customize()
-                .interceptor(ContentMd5)
-                .send()
-                .await
-                .map_err(|e| classify("delete_objects", e))?;
-            if let Some(err) = r.errors().first() {
-                return Err(CloudError::Other(format!(
-                    "delete {}: {} {}",
-                    err.key().unwrap_or("?"),
-                    err.code().unwrap_or(""),
-                    err.message().unwrap_or("")
-                )));
+            if let Some(f) = self.delete_batch(batch).await?.into_iter().next() {
+                return Err(CloudError::Other(format!("delete {}: {} {}", f.key, f.code, f.message)));
             }
         }
         Ok(())
@@ -458,10 +537,13 @@ impl Store {
                     if let Err(e) = self.client.delete_object().bucket(self.bucket()).key(key).send().await {
                         let (code, message) = match &e {
                             SdkError::ServiceError(se) => (
-                                se.err().code().unwrap_or("").to_string(),
+                                // botocore falls back to the HTTP status when there is no code
+                                se.err().code().map_or_else(|| se.raw().status().as_u16().to_string(), str::to_string),
                                 se.err().message().unwrap_or("").to_string(),
                             ),
-                            other => (String::new(), other.to_string()),
+                            // timeouts, connection and other non-service errors:
+                            // empty code, the classified message with its causes
+                            _ => (String::new(), classify(&format!("DeleteObject {key}"), e).to_string()),
                         };
                         return Ok(vec![DeleteFailure { key: key.clone(), code, message, bulk: false }]);
                     }
@@ -518,6 +600,7 @@ impl Store {
             key: key.to_string(),
             upload_id,
             part_size,
+            timeouts: self.timeouts,
             buf: BytesMut::new(),
             next_part: 1,
             total: 0,
@@ -538,6 +621,8 @@ pub struct MultipartWriter {
     key: String,
     upload_id: String,
     part_size: usize,
+    timeouts: Timeouts,
+    /// At most `part_size` bytes: a part is cut as soon as it is full.
     buf: BytesMut,
     next_part: u32,
     total: u64,
@@ -584,10 +669,20 @@ impl MultipartWriter {
         if self.total > MAX_ARCHIVE_SIZE {
             return Err(CloudError::Other(format!("object exceeds the maximum size of {MAX_ARCHIVE_SIZE} bytes")));
         }
-        self.buf.extend_from_slice(buf);
-        while self.buf.len() >= self.part_size {
-            let part = self.buf.split_to(self.part_size).freeze();
-            self.spawn_part(part).await?;
+        let mut rest = buf;
+        while !rest.is_empty() {
+            if self.buf.capacity() < self.part_size {
+                // One allocation per part: filling it never regrows/copies,
+                // and the frozen part keeps that allocation to itself.
+                self.buf.reserve(self.part_size);
+            }
+            let n = (self.part_size - self.buf.len()).min(rest.len());
+            self.buf.extend_from_slice(&rest[..n]);
+            rest = &rest[n..];
+            if self.buf.len() == self.part_size {
+                let part = std::mem::take(&mut self.buf).freeze();
+                self.spawn_part(part).await?;
+            }
         }
         Ok(())
     }
@@ -605,6 +700,7 @@ impl MultipartWriter {
         self.next_part += 1;
         let (client, bucket, key, uid) =
             (self.client.clone(), self.bucket.clone(), self.key.clone(), self.upload_id.clone());
+        let timeouts = self.timeouts.upload_override(data.len());
         self.tasks.spawn(async move {
             let _permit = permit;
             let start = SystemTime::now();
@@ -614,7 +710,10 @@ impl MultipartWriter {
                 .key(&key)
                 .upload_id(uid)
                 .part_number(n as i32)
+                // `Bytes` body: retries re-send the same bytes
                 .body(ByteStream::from(data))
+                .customize()
+                .config_override(timeouts)
                 .send()
                 .await
                 .map_err(|e| classify(&format!("upload part {n} of {key}"), e))?;
@@ -756,5 +855,49 @@ impl Drop for MultipartWriter {
                 let _ = c.abort_multipart_upload().bucket(b).key(k).upload_id(u).send().await;
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn max_attempts_env() {
+        assert_eq!(parse_max_attempts(None).unwrap(), 10);
+        assert_eq!(parse_max_attempts(Some(" 3 ")).unwrap(), 3);
+        assert!(parse_max_attempts(Some("0")).is_err());
+        assert!(parse_max_attempts(Some("101")).is_err());
+        assert!(parse_max_attempts(Some("x")).is_err());
+    }
+
+    #[test]
+    fn default_timeouts() {
+        let t = Timeouts::new(None);
+        let base = t.base();
+        assert_eq!(base.connect_timeout(), Some(Duration::from_secs(10)));
+        assert_eq!(base.read_timeout(), Some(Duration::from_secs(60)));
+        assert_eq!(base.operation_attempt_timeout(), Some(Duration::from_secs(80)));
+        assert_eq!(base.operation_timeout(), None);
+        // a default 21 MiB part (2 * 100 GiB / 10000): 60 s + 82 s at 256 KiB/s -> 90 s
+        let up = t.upload(21_474_836);
+        assert_eq!(up.connect_timeout(), Some(Duration::from_secs(10)));
+        assert_eq!(up.read_timeout(), Some(Duration::from_secs(60 + 90)));
+        assert_eq!(up.operation_attempt_timeout(), Some(Duration::from_secs(10 + 150 + 10)));
+        // small bodies share the base timeouts (and connection pool)
+        assert_eq!(t.upload(0), base);
+        assert_eq!(t.upload(1).read_timeout(), Some(Duration::from_secs(90)));
+        // --read-timeout keeps its meaning for requests without a body
+        let t = Timeouts::new(Some(5));
+        assert_eq!(t.base().read_timeout(), Some(Duration::from_secs(5)));
+        assert_eq!(t.upload(16 << 20).read_timeout(), Some(Duration::from_secs(5 + 90)));
+    }
+
+    #[test]
+    fn retries() {
+        let r = retry_config(10);
+        assert_eq!(r.max_attempts(), 10);
+        assert_eq!(r.mode(), aws_config::retry::RetryMode::Standard);
+        assert_eq!(r.max_backoff(), Duration::from_secs(20));
     }
 }

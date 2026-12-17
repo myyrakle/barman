@@ -5,11 +5,11 @@ use std::ffi::OsString;
 use barman_cloud_core::backup::{run_backup, BackupConfig};
 use barman_cloud_core::catalog::is_backup_id;
 use barman_cloud_core::cloud_args::{add_cloud_args, parse_args_or_exit, parse_cloud_args};
-use barman_cloud_core::compression::Compression;
+use barman_cloud_core::compression::{zstd_level_from_env, zstd_threads_from_env, Compression};
 use barman_cloud_core::exit::ExitCode;
 use barman_cloud_core::log;
 use barman_cloud_core::pg::build_conninfo;
-use barman_cloud_core::s3::S3Target;
+use barman_cloud_core::s3::{max_attempts_from_env, S3Target};
 use clap::parser::ValueSource;
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
 
@@ -313,6 +313,15 @@ pub fn run(args: Vec<OsString>) -> i32 {
             Err(e) => return cli_err(e.to_string()),
         },
     };
+    // Environment tuning knobs: fail before touching PostgreSQL or S3.
+    if let Err(e) = max_attempts_from_env() {
+        return cli_err(e.to_string());
+    }
+    if compression == Compression::Zstd {
+        if let Err(e) = zstd_level_from_env().and_then(|_| zstd_threads_from_env()) {
+            return cli_err(e.to_string());
+        }
+    }
     match appended_tags(&m, "tag") {
         Ok(t) if !t.is_empty() => ca.tags = t,
         Ok(_) => {}

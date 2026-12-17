@@ -12,7 +12,7 @@ use std::ffi::OsString;
 use barman_cloud_core::cloud_args::{add_cloud_args, parse_args_or_exit, parse_cloud_args, CloudArgs};
 use barman_cloud_core::exit::ExitCode;
 use barman_cloud_core::log;
-use barman_cloud_core::s3::{CloudError, S3Target, Store};
+use barman_cloud_core::s3::{max_attempts_from_env, CloudError, S3Target, Store};
 use clap::{Arg, ArgMatches, Command};
 
 /// How a command body ends early.
@@ -95,6 +95,10 @@ pub(crate) fn parse(
     }
     if m.get_one::<String>("sse_customer_key").is_some() {
         eprintln!("{name}: error: --sse-customer-key is not supported");
+        return Err(ExitCode::Cli.code());
+    }
+    if let Err(e) = max_attempts_from_env() {
+        eprintln!("{name}: error: {e}");
         return Err(ExitCode::Cli.code());
     }
     Ok((m, ca))

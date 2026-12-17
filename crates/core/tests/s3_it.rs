@@ -143,3 +143,154 @@ async fn dropped_writer_aborts_upload() {
     }
     panic!("multipart upload still in progress after drop");
 }
+
+// ------------------------------------------------- transient part failures
+
+/// HTTP proxy in front of MinIO that answers the first `fail` UploadPart
+/// requests with 500 InternalError / 503 SlowDown (alternating) after reading
+/// the whole body, and records (part number, body length) of every
+/// UploadPart request it sees.
+struct PartFaultProxy {
+    endpoint: String,
+    seen: std::sync::Arc<std::sync::Mutex<Vec<(u32, usize, bool)>>>,
+}
+
+fn part_fault_proxy(upstream: &str, fail: usize) -> PartFaultProxy {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", l.local_addr().unwrap());
+    let up = upstream.trim_start_matches("http://").trim_end_matches('/').to_string();
+    let seen: Arc<Mutex<Vec<(u32, usize, bool)>>> = Arc::default();
+    let failed = Arc::new(AtomicUsize::new(0));
+    let seen2 = seen.clone();
+    std::thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            let (up, seen, failed) = (up.clone(), seen2.clone(), failed.clone());
+            std::thread::spawn(move || {
+                let _ = proxy_conn(c, &up, |head, body| {
+                    let line = &head[0];
+                    let part = line
+                        .split(['?', '&', ' '])
+                        .find_map(|kv| kv.strip_prefix("partNumber="))
+                        .and_then(|n| n.parse::<u32>().ok());
+                    let n = part.filter(|_| line.starts_with("PUT "))?;
+                    let k = failed.fetch_add(1, Ordering::SeqCst);
+                    let inject = k < fail;
+                    seen.lock().unwrap().push((n, body.len(), inject));
+                    inject.then_some({
+                        if k % 2 == 0 {
+                            ("500 Internal Server Error", "InternalError")
+                        } else {
+                            ("503 Slow Down", "SlowDown")
+                        }
+                    })
+                });
+            });
+        }
+    });
+    PartFaultProxy { endpoint, seen }
+}
+
+/// Serves one connection (keep-alive) by forwarding each request to
+/// `up`, unless `fault(head, body)` returns `(status, code)` to send instead.
+fn proxy_conn(
+    client: std::net::TcpStream,
+    up: &str,
+    fault: impl Fn(&[String], &[u8]) -> Option<(&'static str, &'static str)>,
+) -> std::io::Result<()> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let mut reader = BufReader::new(client.try_clone()?);
+    let mut client = client;
+    loop {
+        let mut head: Vec<String> = vec![];
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line)? == 0 {
+                return Ok(());
+            }
+            if line == "\r\n" {
+                break;
+            }
+            head.push(line);
+        }
+        let header = |name: &str| {
+            head.iter().skip(1).find_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                k.trim().eq_ignore_ascii_case(name).then(|| v.trim().to_string())
+            })
+        };
+        assert!(header("transfer-encoding").is_none(), "chunked request bodies are not supported here");
+        if header("expect").is_some_and(|v| v.eq_ignore_ascii_case("100-continue")) {
+            client.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+        }
+        let len: usize = header("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+        let mut body = vec![0; len];
+        reader.read_exact(&mut body)?;
+        if let Some((status, code)) = fault(&head, &body) {
+            let xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>{code}</Code><Message>injected</Message></Error>");
+            write!(
+                client,
+                "HTTP/1.1 {status}\r\nContent-Type: application/xml\r\nContent-Length: {}\r\n\r\n{xml}",
+                xml.len()
+            )?;
+            continue;
+        }
+        let mut upstream = std::net::TcpStream::connect(up)?;
+        let mut req = head[0].clone();
+        for l in &head[1..] {
+            let k = l.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+            if k == "connection" || k == "expect" {
+                continue;
+            }
+            req.push_str(l);
+        }
+        req.push_str("Connection: close\r\n\r\n");
+        upstream.write_all(req.as_bytes())?;
+        upstream.write_all(&body)?;
+        let mut resp = vec![];
+        upstream.read_to_end(&mut resp)?;
+        // MinIO closes after the response; tell the client to reconnect too.
+        client.write_all(&resp)?;
+        return Ok(());
+    }
+}
+
+/// The first 5 UploadPart attempts fail with 500/503: the SDK retries them
+/// (re-sending the same bytes) and the upload completes with equal parts
+/// and the exact content.
+#[tokio::test]
+async fn multipart_survives_transient_part_errors() {
+    let Some(env) = common::minio() else { return };
+    let proxy = part_fault_proxy(&env.endpoint, 5);
+    let prefix = uniq("retry");
+    let args = CloudArgs {
+        endpoint_url: Some(proxy.endpoint.clone()),
+        cloud_provider: "aws-s3".into(),
+        destination: format!("s3://{}/{}", env.bucket, prefix),
+        server_name: "srv".into(),
+        ..Default::default()
+    };
+    let s = Store::new(&args, 2).await.unwrap();
+    let key = format!("{prefix}/obj");
+    // every part has distinct content: a retry that sent other bytes would show
+    let data: Vec<u8> = (0..(17 * MIB)).map(|i| (i / MIB) as u8 ^ (i % 251) as u8).collect();
+    let mut w = s.multipart(&key, 5 * MIB, &[]).await.unwrap();
+    for c in data.chunks(MIB + 12345) {
+        w.write(c).await.unwrap();
+    }
+    let stats = w.finish().await.unwrap();
+    assert_eq!(stats.verified_part_sizes, vec![5 * MIB as u64, 5 * MIB as u64, 5 * MIB as u64, 2 * MIB as u64]);
+
+    let seen = proxy.seen.lock().unwrap().clone();
+    assert_eq!(seen.iter().filter(|(_, _, f)| *f).count(), 5, "{seen:?}");
+    assert_eq!(seen.len(), 4 + 5, "each injected failure is retried once: {seen:?}");
+    for (n, len, _) in &seen {
+        assert_eq!(*len, if *n == 4 { 2 * MIB } else { 5 * MIB }, "part {n} body size");
+    }
+
+    let mut body = Vec::new();
+    s.get_stream(&key).await.unwrap().read_to_end(&mut body).await.unwrap();
+    assert!(body == data, "content differs after retries");
+    s.delete_many(&[key]).await.unwrap();
+}

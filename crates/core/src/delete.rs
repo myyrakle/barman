@@ -450,6 +450,11 @@ impl S3Backend {
 /// `prefix`: `delete_under_prefix` says "Deletion" for bulk errors too.
 fn log_failures(failures: &[DeleteFailure], prefix: bool) {
     for f in failures {
+        if !f.bulk && f.code.is_empty() {
+            // `_delete_object`: `except Exception` (not a ClientError)
+            log::error(&format!("Deletion of object {} failed with error: {}", f.key, f.message));
+            continue;
+        }
         let what = if f.bulk && !prefix { "Bulk deletion" } else { "Deletion" };
         log::error(&format!(
             "{what} of object {} failed with error code: \"{}\", message: \"{}\"",
