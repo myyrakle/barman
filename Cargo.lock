@@ -566,11 +566,13 @@ name = "barman-cloud-cli"
 version = "0.1.0"
 dependencies = [
  "aws-sdk-s3",
+ "aws-smithy-types",
  "barman-cloud-core",
  "bytes",
  "chrono",
  "clap",
  "flate2",
+ "md-5",
  "serde_json",
  "tar",
  "tokio",
@@ -590,6 +592,7 @@ dependencies = [
  "clap",
  "flate2",
  "libc",
+ "md-5",
  "serde_json",
  "tar",
  "thiserror",

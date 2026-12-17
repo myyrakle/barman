@@ -85,6 +85,52 @@ fn error_code<E: ProvideErrorMetadata, R>(e: &SdkError<E, R>) -> Option<String> 
     }
 }
 
+/// A key a delete request could not remove.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteFailure {
+    pub key: String,
+    pub code: String,
+    pub message: String,
+    /// `false` when it comes from the one-object-at-a-time fallback.
+    pub bulk: bool,
+}
+
+/// `e.response["Error"]["Code"] == "MissingContentMD5" or "content-md5" in message.lower()`
+fn missing_content_md5<E: ProvideErrorMetadata, R>(e: &SdkError<E, R>) -> bool {
+    match e {
+        SdkError::ServiceError(se) => {
+            se.err().code() == Some("MissingContentMD5")
+                || se.err().message().unwrap_or("").to_lowercase().contains("content-md5")
+        }
+        _ => false,
+    }
+}
+
+/// Adds `Content-MD5` (base64 MD5 of the body) before signing, for stores
+/// that require it on `DeleteObjects` (the SDK only sends a CRC32 checksum).
+#[derive(Debug)]
+struct ContentMd5;
+
+impl aws_smithy_runtime_api::client::interceptors::Intercept for ContentMd5 {
+    fn name(&self) -> &'static str {
+        "ContentMd5"
+    }
+
+    fn modify_before_signing(
+        &self,
+        context: &mut aws_smithy_runtime_api::client::interceptors::context::BeforeTransmitInterceptorContextMut<'_>,
+        _rc: &aws_smithy_runtime_api::client::runtime_components::RuntimeComponents,
+        _cfg: &mut aws_smithy_types::config_bag::ConfigBag,
+    ) -> std::result::Result<(), aws_smithy_runtime_api::box_error::BoxError> {
+        use md5::Digest;
+        let req = context.request_mut();
+        let body = req.body().bytes().ok_or("DeleteObjects body is not in memory")?;
+        let digest = aws_smithy_types::base64::encode(md5::Md5::digest(body));
+        req.headers_mut().insert("content-md5", digest);
+        Ok(())
+    }
+}
+
 /// `s3://bucket/prefix` destination.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct S3Target {
@@ -350,6 +396,8 @@ impl Store {
                 .delete_objects()
                 .bucket(self.bucket())
                 .delete(del)
+                .customize()
+                .interceptor(ContentMd5)
                 .send()
                 .await
                 .map_err(|e| classify("delete_objects", e))?;
@@ -365,9 +413,14 @@ impl Store {
         Ok(())
     }
 
-    /// One `DeleteObjects` request (quiet mode). `Ok` holds the per-object
-    /// failures `(key, code, message)`; `Err` is a failed request.
-    pub async fn delete_batch(&self, keys: &[String]) -> Result<Vec<(String, String, String)>> {
+    /// One `DeleteObjects` request (quiet mode), sent with a `Content-MD5`
+    /// header. `Ok` holds the per-object failures; `Err` is a failed request.
+    /// When the store rejects the request for a missing Content-MD5 (code
+    /// `MissingContentMD5`, or "content-md5" in the message), the keys are
+    /// deleted one at a time like the original's fallback: the first failure
+    /// is reported (with `bulk == false`) and the rest of the batch is not
+    /// attempted.
+    pub async fn delete_batch(&self, keys: &[String]) -> Result<Vec<DeleteFailure>> {
         if keys.len() > MAX_DELETE_BATCH_SIZE {
             return Err(CloudError::Other("Max batch size exceeded".into()));
         }
@@ -383,24 +436,46 @@ impl Store {
             .quiet(true)
             .build()
             .map_err(|e| CloudError::Other(e.to_string()))?;
-        let r = self
+        let res = self
             .client
             .delete_objects()
             .bucket(self.bucket())
             .delete(del)
+            .customize()
+            .interceptor(ContentMd5)
             .send()
-            .await
-            .map_err(|e| classify("DeleteObjects", e))?;
-        Ok(r.errors()
-            .iter()
-            .map(|e| {
-                (
-                    e.key().unwrap_or("").to_string(),
-                    e.code().unwrap_or("").to_string(),
-                    e.message().unwrap_or("").to_string(),
-                )
-            })
-            .collect())
+            .await;
+        match res {
+            Ok(r) => Ok(r
+                .errors()
+                .iter()
+                .map(|e| DeleteFailure {
+                    key: e.key().unwrap_or("").to_string(),
+                    code: e.code().unwrap_or("").to_string(),
+                    message: e.message().unwrap_or("").to_string(),
+                    bulk: true,
+                })
+                .collect()),
+            Err(e) if missing_content_md5(&e) => {
+                for key in keys {
+                    crate::log::warning(&format!(
+                        "Bulk delete failed with 'MissingContentMD5'. Falling back to deleting this file individually: {key}."
+                    ));
+                    if let Err(e) = self.client.delete_object().bucket(self.bucket()).key(key).send().await {
+                        let (code, message) = match &e {
+                            SdkError::ServiceError(se) => (
+                                se.err().code().unwrap_or("").to_string(),
+                                se.err().message().unwrap_or("").to_string(),
+                            ),
+                            other => (String::new(), other.to_string()),
+                        };
+                        return Ok(vec![DeleteFailure { key: key.clone(), code, message, bulk: false }]);
+                    }
+                }
+                Ok(vec![])
+            }
+            Err(e) => Err(classify("DeleteObjects", e)),
+        }
     }
 
     /// `_check_object_lock`: `Some(reason)` when the object has an active

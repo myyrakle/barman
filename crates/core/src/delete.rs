@@ -27,7 +27,7 @@ use crate::catalog::{self, join, BackupFiles, Catalog, CatalogError};
 use crate::log;
 use crate::pyliteral::{repr, PyValue};
 use crate::retention::{PolicyError, RetentionPolicy, RetentionStatus, TARGET_STANDALONE};
-use crate::s3::{CloudError, Store, MAX_DELETE_BATCH_SIZE};
+use crate::s3::{CloudError, DeleteFailure, Store, MAX_DELETE_BATCH_SIZE};
 use crate::xlog;
 
 /// How the command ends early.
@@ -435,6 +435,17 @@ impl S3Backend {
     }
 }
 
+/// `prefix`: `delete_under_prefix` says "Deletion" for bulk errors too.
+fn log_failures(failures: &[DeleteFailure], prefix: bool) {
+    for f in failures {
+        let what = if f.bulk && !prefix { "Bulk deletion" } else { "Deletion" };
+        log::error(&format!(
+            "{what} of object {} failed with error code: \"{}\", message: \"{}\"",
+            f.key, f.code, f.message
+        ));
+    }
+}
+
 /// `CloudInterface.delete_objects` + `S3CloudInterface._delete_objects_batch`:
 /// a batch with per-object errors (or a locked object) is logged and the
 /// remaining batches are still attempted; any other error stops at once.
@@ -463,11 +474,7 @@ async fn s3_delete_objects(store: &Store, keys: &[String], batch_size: usize, ch
         }
         let failures = store.delete_batch(batch).await.map_err(|e| e.to_string())?;
         if !failures.is_empty() {
-            for (key, code, message) in failures {
-                log::error(&format!(
-                    "Bulk deletion of object {key} failed with error code: \"{code}\", message: \"{message}\""
-                ));
-            }
+            log_failures(&failures, false);
             errors = true;
         }
     }
@@ -520,11 +527,7 @@ impl Backend for S3Backend {
         for batch in keys.chunks(MAX_DELETE_BATCH_SIZE) {
             let failures = self.store().delete_batch(batch).await?;
             if !failures.is_empty() {
-                for (key, code, message) in &failures {
-                    log::error(&format!(
-                        "Deletion of object {key} failed with error code: \"{code}\", message: \"{message}\""
-                    ));
-                }
+                log_failures(&failures, true);
                 return Err(Fail::General(String::new()));
             }
         }

@@ -442,31 +442,52 @@ fn retention_delete_matches_python() {
 
 // ------------------------------------------------------- failure injection
 
-/// HTTP proxy in front of MinIO that answers 403 AccessDenied to any
-/// `DeleteObjects` request whose body contains the marker.
+/// HTTP proxy in front of MinIO. Answers 403 AccessDenied to a
+/// `DeleteObjects` (or single `DeleteObject`) request mentioning the
+/// marker; with `md5` set, every `DeleteObjects` gets the 400
+/// `MissingContentMD5` some S3-compatible stores send. `DeleteObjects`
+/// requests are recorded as (headers, body).
 struct FailProxy {
     endpoint: String,
     marker: Arc<Mutex<Option<String>>>,
+    md5: Arc<std::sync::atomic::AtomicBool>,
+    seen: Arc<Mutex<Vec<(Vec<String>, Vec<u8>)>>>,
+}
+
+#[derive(Clone)]
+struct ProxyState {
+    marker: Arc<Mutex<Option<String>>>,
+    md5: Arc<std::sync::atomic::AtomicBool>,
+    seen: Arc<Mutex<Vec<(Vec<String>, Vec<u8>)>>>,
 }
 
 fn start_proxy(upstream: &str) -> FailProxy {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let up = upstream.trim_start_matches("http://").trim_end_matches('/').to_string();
-    let marker: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
-    let m = marker.clone();
+    let st = ProxyState { marker: Arc::default(), md5: Arc::default(), seen: Arc::default() };
+    let st2 = st.clone();
     std::thread::spawn(move || {
         for conn in listener.incoming().flatten() {
-            let (up, m) = (up.clone(), m.clone());
+            let (up, st) = (up.clone(), st2.clone());
             std::thread::spawn(move || {
-                let _ = proxy_one(conn, &up, &m);
+                let _ = proxy_one(conn, &up, &st);
             });
         }
     });
-    FailProxy { endpoint, marker }
+    FailProxy { endpoint, marker: st.marker, md5: st.md5, seen: st.seen }
 }
 
-fn proxy_one(client: TcpStream, up: &str, marker: &Mutex<Option<String>>) -> std::io::Result<()> {
+fn error_response(client: &mut TcpStream, status: &str, code: &str, message: &str) -> std::io::Result<()> {
+    let xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>{code}</Code><Message>{message}</Message></Error>");
+    write!(
+        client,
+        "HTTP/1.1 {status}\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{xml}",
+        xml.len()
+    )
+}
+
+fn proxy_one(client: TcpStream, up: &str, st: &ProxyState) -> std::io::Result<()> {
     let mut reader = BufReader::new(client.try_clone()?);
     let mut client = client;
     let mut head: Vec<String> = vec![];
@@ -492,17 +513,20 @@ fn proxy_one(client: TcpStream, up: &str, marker: &Mutex<Option<String>>) -> std
     let len: usize = header("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
     let mut body = vec![0; len];
     reader.read_exact(&mut body)?;
-    let is_delete = head[0].starts_with("POST ") && head[0].contains("?delete");
-    let fail = is_delete
-        && marker.lock().unwrap().as_deref().is_some_and(|m| String::from_utf8_lossy(&body).contains(m));
-    if fail {
-        let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>AccessDenied</Code><Message>Access Denied.</Message></Error>";
-        write!(
-            client,
-            "HTTP/1.1 403 Forbidden\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{xml}",
-            xml.len()
-        )?;
-        return Ok(());
+    let is_bulk = head[0].starts_with("POST ") && head[0].contains("?delete");
+    let is_single = head[0].starts_with("DELETE ");
+    if is_bulk {
+        st.seen.lock().unwrap().push((head.clone(), body.clone()));
+        if st.md5.load(std::sync::atomic::Ordering::SeqCst) {
+            return error_response(&mut client, "400 Bad Request", "MissingContentMD5", "Missing required header for this request: Content-Md5.");
+        }
+    }
+    let marker = st.marker.lock().unwrap().clone();
+    let hit = marker.as_deref().is_some_and(|m| {
+        (is_bulk && String::from_utf8_lossy(&body).contains(m)) || (is_single && head[0].contains(m))
+    });
+    if hit {
+        return error_response(&mut client, "403 Forbidden", "AccessDenied", "Access Denied.");
     }
     let mut upstream = TcpStream::connect(up)?;
     let mut req = head[0].clone();
@@ -637,6 +661,74 @@ fn object_lock_matches_python() {
     assert_eq!(lr, lp, "rust: {}\npython: {}", stderr(&r), stderr(&p));
     assert!(lr.contains(&format!("srv/base/{}/backup.info", ids[1])));
     assert!(!lr.contains(&format!("srv/base/{}/backup.info", ids[0])));
+}
+
+/// Stores that reject `DeleteObjects` with `MissingContentMD5`: both fall
+/// back to one `DeleteObject` per key, with the same outcome (including a
+/// failing single delete and a failing prefix).
+#[test]
+fn missing_content_md5_fallback_matches_python() {
+    let Some(env) = common::minio() else { return };
+    assert!(common::oracle_ready("import barman.clients.cloud_backup_delete"));
+    let proxy = start_proxy(&env.endpoint);
+    proxy.md5.store(true, std::sync::atomic::Ordering::SeqCst);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let objs = objects(&catalog_c());
+    let ids: Vec<String> = objs
+        .iter()
+        .filter_map(|(k, _)| k.strip_suffix("/backup.info").map(|k| k.rsplit('/').next().unwrap().to_string()))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let cases: Vec<(&str, Option<String>, Vec<&str>, i32)> = vec![
+        ("all ok", None, vec!["-r", "REDUNDANCY 1", "--batch-size", "2"], 0),
+        ("single data delete fails", Some(format!("{}/data_0001", ids[1])), vec!["-r", "REDUNDANCY 1", "--batch-size", "2"], 1),
+        ("single wal delete fails", Some(wal(1, 2, 0x0E)), vec!["-r", "REDUNDANCY 4"], 0),
+        ("prefix delete fails", Some(wal(1, 0, 0x0F)), vec!["-r", "REDUNDANCY 4"], 4),
+    ];
+    for (what, marker, extra, expected) in cases {
+        *proxy.marker.lock().unwrap() = marker;
+        let (pr, pp) = (uniq("md5-rs"), uniq("md5-py"));
+        rt.block_on(seed(&env, &pr, &objs));
+        rt.block_on(seed(&env, &pp, &objs));
+        let r = rust(&args(&proxy.endpoint, &url(&env, &pr), &extra));
+        let p = python(&args(&proxy.endpoint, &url(&env, &pp), &extra));
+        assert_eq!(code(&p), expected, "{what}: python exit\n{}", stderr(&p));
+        assert_eq!(code(&r), expected, "{what}: rust exit\n{}", stderr(&r));
+        assert!(stderr(&r).contains("Falling back to deleting this file individually"), "{what}: {}", stderr(&r));
+        let (lr, lp) = (rt.block_on(remaining(&env, &pr)), rt.block_on(remaining(&env, &pp)));
+        assert_eq!(lr, lp, "{what}: remaining objects differ\nrust: {}\npython: {}", stderr(&r), stderr(&p));
+        assert!(lr.len() < objs.len(), "{what}: the fallback deleted nothing");
+        if what == "all ok" {
+            for id in &ids[..4] {
+                assert!(!lr.contains(&format!("srv/base/{id}/backup.info")) && !lr.contains(&format!("srv/base/{id}/data.tar.gz")), "{id}");
+            }
+        }
+        println!("{what}: exit {} | left {}", code(&r), lr.len());
+    }
+}
+
+/// Every `DeleteObjects` request carries a valid `Content-MD5`.
+#[test]
+fn delete_objects_sends_content_md5() {
+    let Some(env) = common::minio() else { return };
+    use md5::Digest;
+    let proxy = start_proxy(&env.endpoint);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let objs = objects(&catalog_c());
+    let pr = uniq("md5hdr");
+    rt.block_on(seed(&env, &pr, &objs));
+    let r = rust(&args(&proxy.endpoint, &url(&env, &pr), &["-r", "REDUNDANCY 1", "--batch-size", "3"]));
+    assert_eq!(code(&r), 0, "{}", stderr(&r));
+    let seen = proxy.seen.lock().unwrap().clone();
+    assert!(seen.len() >= 3, "{}", seen.len());
+    for (head, body) in &seen {
+        let md5 = head.iter().find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.trim().eq_ignore_ascii_case("content-md5").then(|| v.trim().to_string())
+        });
+        assert_eq!(md5, Some(aws_smithy_types::base64::encode(md5::Md5::digest(body))), "{head:?}");
+    }
 }
 
 #[test]

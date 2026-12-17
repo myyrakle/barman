@@ -4,3 +4,4 @@ tests/compat/oracle/venv/
 .DS_Store
 *~
 .*.swp
+__pycache__/
