@@ -1,5 +1,10 @@
 mod cmd;
 
+/// musl's allocator is slow under many threads (tokio workers, zstd
+/// workers, 1 MiB chunks and 20 MiB part buffers); mimalloc is not.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use std::ffi::OsString;
 use std::path::Path;
 

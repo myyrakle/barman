@@ -13,6 +13,7 @@ barman-cloud-core = { path = "../core" }
 clap = { version = "4", features = ["derive"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 chrono = { version = "0.4.46", default-features = false, features = ["std", "clock"] }
+mimalloc = { version = "0.1.52", default-features = false }
 
 [dev-dependencies]
 md-5 = "0.11"
