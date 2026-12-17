@@ -22,6 +22,9 @@ services:
       - archive_timeout=60
     volumes:
       - ./pg/bin:/opt/barman-rs/bin:ro
+      # Named like PGDATA's volume so a recreated container (new harness
+      # image) keeps the tablespace that the catalog in PGDATA points to.
+      - tblspc:/tblspc
     ports:
       - "55433:5432"
     healthcheck:
@@ -44,3 +47,6 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+volumes:
+  tblspc:
