@@ -66,7 +66,7 @@ run_one() { # bin compression prefix
     wait $pid; rc=$?; end=$(date +%s%N)
     [ $rc -eq 0 ] || { echo "backup failed: $rc" >&2; exit $rc; }
     echo "$(( (end - start) / 1000000 )) $hwm"' \
-    "$bin" "${flag[@]}" -J "$JOBS" -h /var/run/postgresql --endpoint-url http://minio:9000 "s3://test/$prefix" pg
+    "$bin" ${flag[@]+"${flag[@]}"} -J "$JOBS" -h /var/run/postgresql --endpoint-url http://minio:9000 "s3://test/$prefix" pg
 }
 
 cleanup_prefix() {
