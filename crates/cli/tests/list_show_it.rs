@@ -10,9 +10,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-use barman_cloud_core::catalog::Catalog;
+use barman_cloud_core::catalog::{BackupKey, Catalog};
 use barman_cloud_core::cloud_args::CloudArgs;
-use barman_cloud_core::compression::Compression;
+use barman_cloud_core::compression::{Compression, CompressionError};
 use barman_cloud_core::s3::Store;
 use bytes::Bytes;
 use serde_json::{json, Map, Value};
@@ -51,6 +51,11 @@ const DATA: &[(&str, &[&str])] = &[
     ("20261207T000000", &["data.tar.gz"]),
     ("20261208T000000", &["data.tar.gz"]),
     ("20261210T000000", &["data.tar"]), // no backup.info at all
+    // unsupported compressions are still enumerated; a second main file replaces the first
+    (
+        "20261211T000000",
+        &["data.tar.bz2", "data.tar.gz", "data_0001.tar.bz2", "16500.tar.lz4", "16500_0001.tar.snappy"],
+    ),
     ("20261217T180001", &["data.tar.gz", "16390.tar", "16391.tar.zst"]),
     ("20261217T210000", &["data.tar"]),
 ];
@@ -176,7 +181,7 @@ fn list_equals_python() {
     assert!(out.contains("\\ud83d\\ude00"), "non-ASCII must be \\u escaped like ensure_ascii");
     assert!(out.is_ascii());
     let v: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(v["backups_list"].as_array().unwrap().len(), 12);
+    assert_eq!(v["backups_list"].as_array().unwrap().len(), 13);
 }
 
 #[test]
@@ -305,11 +310,13 @@ fn usage_errors_exit_3() {
     assert_eq!(code(&o), 3);
 }
 
-fn comp_name(c: Compression) -> Value {
-    match c {
-        Compression::None => Value::Null,
-        Compression::Gzip => json!("gzip"),
-        Compression::Zstd => json!("zstd"),
+/// Compression of a file like Python's `BackupFileInfo.compression` (the first object's).
+fn comp_name(keys: &[BackupKey]) -> Value {
+    match keys.first().map(|k| &k.compression) {
+        None | Some(Ok(Compression::None)) => Value::Null,
+        Some(Ok(Compression::Gzip)) => json!("gzip"),
+        Some(Ok(Compression::Zstd)) => json!("zstd"),
+        Some(Err(CompressionError::Unsupported(n))) => json!(n),
     }
 }
 
@@ -349,8 +356,10 @@ fn catalog_matches_python() {
         let mut keep = Map::new();
         for (id, info) in &backups {
             let mut one = Map::new();
-            for (oid, keys, comp) in cat.backup_files(info, true).await.unwrap().data {
-                one.insert(oid, json!({"keys": keys, "compression": comp_name(comp)}));
+            for (oid, keys) in cat.backup_files(info, true).await.unwrap().data {
+                let comp = comp_name(&keys);
+                let names: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
+                one.insert(oid, json!({"keys": names, "compression": comp}));
             }
             files.insert(id.clone(), Value::Object(one));
             keep.insert(id.clone(), cat.keep_target(id).await.unwrap().map_or(Value::Null, Value::String));
@@ -373,6 +382,12 @@ fn catalog_matches_python() {
     assert_eq!(got["resolve"]["latest"], "20261217T210000");
     assert_eq!(got["resolve"]["last-failed"], "20261217T190000");
     assert_eq!(got["files"]["20261204T000000"]["16400"]["keys"].as_array().unwrap().len(), 2);
+    // bzip2/lz4/snappy objects are enumerated (not an error), with the main file replaced by the last one
+    let f = &got["files"]["20261211T000000"];
+    assert_eq!(f["data"]["keys"].as_array().unwrap().len(), 2);
+    assert!(f["data"]["keys"][0].as_str().unwrap().ends_with("data.tar.gz"));
+    assert_eq!(f["16500"]["compression"], "lz4");
+    assert_eq!(f["16500"]["keys"].as_array().unwrap().len(), 2);
     assert_eq!(got["wals"]["000000010000000000000006"], format!("{prefix}/srv/wals/0000000100000000/000000010000000000000006.gz"));
 }
 
@@ -390,5 +405,12 @@ fn missing_files_is_an_error_unless_allowed() {
         let files = cat.backup_files(&info, true).await.unwrap();
         assert_eq!(files.data.len(), 1);
         assert!(files.data[0].1.is_empty());
+        // unsupported compression is recorded per object instead of failing the enumeration
+        let info = cat.backups().await.unwrap().get("20261211T000000").unwrap().clone();
+        let files = cat.backup_files(&info, false).await.unwrap();
+        let lz4 = &files.data[1].1[0];
+        assert!(lz4.key.ends_with("16500.tar.lz4"));
+        assert_eq!(lz4.compression, Err(CompressionError::Unsupported("lz4".into())));
+        assert_eq!(files.data[0].1[1].compression, Err(CompressionError::Unsupported("bzip2".into())));
     });
 }

@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashSet};
 use tokio::io::AsyncReadExt;
 
 use crate::backup_info::{BackupInfo, STATUS_FAILED, STATUS_STARTED};
-use crate::compression::{Compression, ALLOWED_COMPRESSIONS};
+use crate::compression::{Compression, CompressionError, ALLOWED_COMPRESSIONS};
 use crate::log;
 use crate::s3::{CloudError, Store};
 use crate::xlog;
@@ -32,12 +32,23 @@ pub enum CatalogError {
 
 pub type Result<T> = std::result::Result<T, CatalogError>;
 
-/// Files of one backup: `(oid or "data", keys in part order, compression)`.
-/// `data` comes first, then the tablespaces in `backup.info` order. The keys
-/// are the main file followed by the `_NNNN` parts in bucket listing order.
+/// One object of a backup with the compression inferred from its extension.
+/// bzip2/snappy/lz4 are recorded like the original does, but as
+/// `Err(Unsupported)`: callers that only need the keys (delete) ignore it,
+/// callers that decompress (restore) must check it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupKey {
+    pub key: String,
+    pub compression: std::result::Result<Compression, CompressionError>,
+}
+
+/// Files of one backup: `(oid or "data", objects in part order)`.
+/// `data` comes first, then the tablespaces in `backup.info` order. The
+/// objects are the main file followed by the `_NNNN` parts in bucket listing
+/// order (empty when the main file and parts are missing).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BackupFiles {
-    pub data: Vec<(String, Vec<String>, Compression)>,
+    pub data: Vec<(String, Vec<BackupKey>)>,
 }
 
 pub struct Catalog {
@@ -236,15 +247,13 @@ impl Catalog {
         struct Slot {
             name: String,
             base: String,
-            keys: Vec<String>,
-            compression: Option<Compression>,
+            keys: Vec<BackupKey>,
             main_found: bool,
         }
         let mut slots = vec![Slot {
             name: "data".into(),
             base: join(&[&source_dir, "data"]),
             keys: vec![],
-            compression: None,
             main_found: false,
         }];
         let tablespaces = info.tablespaces().map_err(|e| CatalogError::Other(e.to_string()))?;
@@ -253,7 +262,6 @@ impl Catalog {
                 name: t.oid.to_string(),
                 base: join(&[&source_dir, &t.oid.to_string()]),
                 keys: vec![],
-                compression: None,
                 main_found: false,
             });
         }
@@ -280,28 +288,27 @@ impl Catalog {
                     &suffix[1..]
                 };
                 let compression = match ext {
-                    "tar" => Compression::None,
-                    "tar.gz" => Compression::Gzip,
-                    "tar.zst" => Compression::Zstd,
-                    "tar.bz2" | "tar.snappy" | "tar.lz4" => {
-                        return Err(CatalogError::Other(format!(
-                            "Unsupported compression: {}",
-                            ext.trim_start_matches("tar.")
-                        )))
-                    }
+                    "tar" => Ok(Compression::None),
+                    "tar.gz" => Ok(Compression::Gzip),
+                    "tar.zst" => Ok(Compression::Zstd),
+                    "tar.bz2" => Err(CompressionError::Unsupported("bzip2".into())),
+                    "tar.snappy" => Err(CompressionError::Unsupported("snappy".into())),
+                    "tar.lz4" => Err(CompressionError::Unsupported("lz4".into())),
                     _ => {
                         log::warning(&format!("Skipping unknown extension: {ext}"));
                         continue;
                     }
                 };
+                let entry = BackupKey { key: item.to_string(), compression };
                 if is_part {
-                    slot.keys.push(item.to_string());
+                    slot.keys.push(entry);
+                } else if slot.main_found {
+                    // the original overwrites `info.path`: the last main file wins
+                    slot.keys[0] = entry;
                 } else {
-                    slot.keys.insert(0, item.to_string());
+                    slot.keys.insert(0, entry);
                     slot.main_found = true;
-                    slot.compression = Some(compression);
                 }
-                slot.compression.get_or_insert(compression);
                 log::info(&format!(
                     "Found file from backup '{}' of server '{}': {item}",
                     info.backup_id(),
@@ -326,7 +333,7 @@ impl Catalog {
         Ok(BackupFiles {
             data: slots
                 .into_iter()
-                .map(|s| (s.name, s.keys, s.compression.unwrap_or(Compression::None)))
+                .map(|s| (s.name, s.keys))
                 .collect(),
         })
     }

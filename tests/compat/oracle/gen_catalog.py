@@ -62,6 +62,7 @@ EXTRA = [
          tablespaces=[Tablespace("ts one", 16400, "/mnt/ts1")]),
     done(6, backup_name="dup", compression="gzip"),
     done(7, backup_name="dup", compression="gzip"),
+    done(11, compression="bzip2", tablespaces=[Tablespace("ts lz4", 16500, "/mnt/ts2")]),
     done(8, compression="gzip", copy_stats={"copy_time": 2.5, "analysis_time": 1, "number_of_workers": 2},
          whpg_dbid=3, whpg_version=70000),
 ]
