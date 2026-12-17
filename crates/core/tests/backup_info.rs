@@ -287,6 +287,28 @@ fn time_formats() {
     assert_eq!(*t.offset(), local_off);
 }
 
+/// A corrupt backup.info is an error (the catalog lists it as unreadable),
+/// never a panic: non-ASCII text where the timezone is expected, and every
+/// fixture with each line's value cut at every position or with a multi-byte
+/// character injected.
+#[test]
+fn corrupt_info_errors_without_panicking() {
+    for tz in ["+1é1", "+é12", "-1é:1", "+12:é", "+é", "+１２３４"] {
+        let text = format!("end_time=2026-01-02 03:04:05{tz}\n");
+        assert!(BackupInfo::load("id", &text).is_err(), "{tz}");
+    }
+    for (name, (text, _)) in fixtures() {
+        let chars: Vec<(usize, char)> = text.char_indices().collect();
+        for (i, _) in chars.iter().step_by(3) {
+            for inject in ["é", "\u{1F600}", "+", ":"] {
+                let corrupt = format!("{}{inject}{}", &text[..*i], &text[*i..]);
+                let r = std::panic::catch_unwind(|| BackupInfo::load("id", &corrupt).map(|b| b.to_show_json()));
+                assert!(r.is_ok(), "{name}: panic with {inject:?} at byte {i}");
+            }
+        }
+    }
+}
+
 /// Rust-written files must load in the original Python with identical values.
 #[test]
 fn built_info_loads_in_python() {

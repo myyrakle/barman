@@ -645,10 +645,11 @@ pub fn parse_time(name: &str, v: &str) -> Result<DateTime<FixedOffset>> {
                 _ => return Err(err("bad timezone")),
             };
             let t = &rest[1..];
-            let (hh, mm) = match t.len() {
-                2 => (t, "00"),
-                4 => (&t[..2], &t[2..]),
-                5 if t.as_bytes()[2] == b':' => (&t[..2], &t[3..]),
+            // checked slicing: the text is arbitrary (corrupt backup.info)
+            let (hh, mm) = match (t.len(), t.get(..2), t.get(2..), t.get(3..)) {
+                (2, _, _, _) => (t, "00"),
+                (4, Some(h), Some(m), _) => (h, m),
+                (5, Some(h), _, Some(m)) if t.as_bytes()[2] == b':' => (h, m),
                 _ => return Err(err("bad timezone")),
             };
             let p = |x: &str| x.bytes().all(|c| c.is_ascii_digit()).then(|| x.parse::<i32>().ok()).flatten();
