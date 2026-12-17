@@ -453,18 +453,21 @@ fn retention_delete_matches_python() {
 /// marker; with `md5` set, every `DeleteObjects` gets the 400
 /// `MissingContentMD5` some S3-compatible stores send. `DeleteObjects`
 /// requests are recorded as (headers, body).
+/// Requests seen by the proxy: (header lines, body).
+type Seen = Arc<Mutex<Vec<(Vec<String>, Vec<u8>)>>>;
+
 struct FailProxy {
     endpoint: String,
     marker: Arc<Mutex<Option<String>>>,
     md5: Arc<std::sync::atomic::AtomicBool>,
-    seen: Arc<Mutex<Vec<(Vec<String>, Vec<u8>)>>>,
+    seen: Seen,
 }
 
 #[derive(Clone)]
 struct ProxyState {
     marker: Arc<Mutex<Option<String>>>,
     md5: Arc<std::sync::atomic::AtomicBool>,
-    seen: Arc<Mutex<Vec<(Vec<String>, Vec<u8>)>>>,
+    seen: Seen,
 }
 
 fn start_proxy(upstream: &str) -> FailProxy {

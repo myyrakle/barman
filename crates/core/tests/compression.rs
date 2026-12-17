@@ -14,7 +14,7 @@ fn sample(len: usize) -> Vec<u8> {
             x ^= x << 17;
             v.push((x >> 24) as u8);
         }
-        v.extend(std::iter::repeat(b'z').take(4096));
+        v.extend(std::iter::repeat_n(b'z', 4096));
     }
     v.truncate(len);
     v
@@ -54,10 +54,10 @@ fn zstd_multi_frame_and_gzip_multi_member_read() {
 struct FailingWriter;
 impl Write for FailingWriter {
     fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-        Err(std::io::Error::new(std::io::ErrorKind::Other, "disk full"))
+        Err(std::io::Error::other("disk full"))
     }
     fn flush(&mut self) -> std::io::Result<()> {
-        Err(std::io::Error::new(std::io::ErrorKind::Other, "disk full"))
+        Err(std::io::Error::other("disk full"))
     }
 }
 

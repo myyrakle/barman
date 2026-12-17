@@ -85,13 +85,12 @@ fn parse_name(path: &str) -> Option<Parsed> {
         Kind::Wal
     } else if suffix == PARTIAL_EXTENSION {
         Kind::Partial
-    } else if let Some(off) = suffix.strip_prefix('.').and_then(|s| s.strip_suffix(".backup")) {
+    } else {
+        let off = suffix.strip_prefix('.').and_then(|s| s.strip_suffix(".backup"))?;
         if !is_hex(off, 8) {
             return None;
         }
         Kind::Backup
-    } else {
-        return None;
     };
     Some(Parsed { tli, pos, kind })
 }

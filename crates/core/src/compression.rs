@@ -231,7 +231,7 @@ impl CompressionLevel {
         let v = value.to_lowercase();
         if !v.is_empty()
             && v.trim_start_matches('-').chars().all(|c| c.is_ascii_digit())
-            && v.trim_start_matches('-') != ""
+            && !v.trim_start_matches('-').is_empty()
         {
             return v
                 .parse::<i32>()

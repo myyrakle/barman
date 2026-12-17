@@ -1,5 +1,4 @@
 //! barman-cloud core library.
-#![allow(dead_code)]
 
 pub mod backup;
 pub mod backup_info;
