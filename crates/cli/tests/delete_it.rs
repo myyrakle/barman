@@ -159,8 +159,16 @@ fn cloud_args(env: &common::MinioEnv, prefix: &str) -> CloudArgs {
 
 async fn seed(env: &common::MinioEnv, prefix: &str, objs: &[(String, Vec<u8>)]) {
     let store = Store::new(&cloud_args(env, prefix), 1).await.unwrap();
+    let mut set = tokio::task::JoinSet::new();
     for (k, v) in objs {
-        store.put(&format!("{prefix}/{k}"), Bytes::from(v.clone()), None).await.unwrap();
+        if set.len() >= 32 {
+            set.join_next().await.unwrap().unwrap();
+        }
+        let (s, k, v) = (store.clone(), format!("{prefix}/{k}"), Bytes::from(v.clone()));
+        set.spawn(async move { s.put(&k, v, None).await.unwrap() });
+    }
+    while let Some(r) = set.join_next().await {
+        r.unwrap();
     }
 }
 
@@ -444,6 +452,51 @@ fn retention_delete_matches_python() {
     assert!(left.iter().any(|k| k.starts_with("srv/wals/0000000100000000/")));
     real_parity(&catalog_c(), "c-win", &["-r", "RECOVERY WINDOW OF 3 WEEKS", "-m", "2"]);
     real_parity(&catalog_c(), "c-lockcheck", &["-r", "REDUNDANCY 2", "--check-object-lock", "--batch-size", "2"]);
+}
+
+/// More than 1000 keys (ListObjectsV2 and DeleteObjects page at 1000):
+/// the WAL listing equals Python's `get_wal_paths`, and a whole WAL prefix
+/// holding 1100 objects is deleted like Python does.
+#[test]
+fn over_1000_keys_list_and_prefix_delete_match_python() {
+    let Some(env) = common::minio() else { return };
+    assert!(common::oracle_ready("import barman.clients.cloud_backup_delete"));
+    // 1100 WALs that survive (logs 0x20..=0x24, after the newest backup) and
+    // 1100 objects under the log-0 prefix, which is deleted as a whole.
+    let live: Vec<String> = (0x20..=0x24u32)
+        .flat_map(|log| (0..220u32).map(move |seg| format!("{:08X}{log:08X}/{}", 1, wal(1, log, seg))))
+        .collect();
+    let junk: Vec<String> = (0..1100).map(|i| format!("0000000100000000/junk-{i:05}")).collect();
+    let cat = Catalog {
+        backups: vec![b(30, "DONE", 1, 2), b(10, "DONE", 1, 0x10)],
+        wals: vec![(1, 0..=3)],
+        extra_wals: live.iter().chain(&junk).cloned().collect(),
+    };
+
+    // listing: Rust catalog vs Python CloudBackupCatalog on the same objects
+    let objs = objects(&cat);
+    let p = uniq("page-list");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(seed(&env, &p, &objs));
+    let u = url(&env, &p);
+    let script = common::oracle_script("catalog_dump.py");
+    let py = common::oracle("python", &[script.as_str(), env.endpoint.as_str(), u.as_str(), SERVER]);
+    assert!(py.status.success(), "{}", String::from_utf8_lossy(&py.stderr));
+    let py: Value = serde_json::from_slice(&py.stdout).unwrap();
+    let rs = rt.block_on(async {
+        let store = Store::new(&cloud_args(&env, &p), 1).await.unwrap();
+        let mut c = barman_cloud_core::catalog::Catalog::new(store, SERVER).await;
+        c.wal_paths().await.unwrap().clone()
+    });
+    assert!(rs.len() > 1100, "only {} WALs listed", rs.len());
+    assert_eq!(serde_json::to_value(&rs).unwrap(), py["wals"], "WAL listing differs from Python");
+
+    // prefix delete: same remaining objects as Python, every junk key gone
+    let left = real_parity(&cat, "page-del", &["-r", "REDUNDANCY 1"]);
+    assert!(!left.iter().any(|k| k.contains("/junk-")), "prefix not fully deleted");
+    for k in &live {
+        assert!(left.contains(&format!("{SERVER}/wals/{k}")), "{k} must survive");
+    }
 }
 
 // ------------------------------------------------------- failure injection
