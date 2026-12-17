@@ -51,6 +51,8 @@ pub struct Tablespace {
 pub enum Error {
     #[error("invalid line {0}")]
     InvalidLine(String),
+    #[error("unknown backup.info field '{0}'")]
+    UnknownField(String),
     #[error("invalid value for field '{field}': {value:?}: {msg}")]
     InvalidValue {
         field: String,
@@ -283,10 +285,19 @@ impl BackupInfo {
     /// `setattr(info, name, value)`: the value is dumped like Python's `save`
     /// would (`str()` for plain fields, `null_repr`, tablespace and id-list
     /// dumpers for the others).
-    pub fn set(&mut self, name: &str, value: impl Into<SetValue>) {
-        let kind = kind_of(name).unwrap_or(Kind::Str);
+    ///
+    /// Only known fields are accepted (Python raises `AttributeError`, and an
+    /// unknown key makes barman's `load` exit), and the dumped value must load
+    /// back through the field's `load=` function (e.g. `timeline` must be an
+    /// int). Nothing is changed on error. Use [`Self::set_raw`] to bypass.
+    pub fn set(&mut self, name: &str, value: impl Into<SetValue>) -> Result<()> {
+        let kind = kind_of(name).ok_or_else(|| Error::UnknownField(name.to_string()))?;
         let raw = dump(kind, value.into());
+        if let Some(v) = &raw {
+            validate(name, kind, v)?;
+        }
         self.fields.insert(name.to_string(), raw);
+        Ok(())
     }
 
     pub fn backup_id(&self) -> &str {

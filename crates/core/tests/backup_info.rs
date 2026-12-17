@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
-use barman_cloud_core::backup_info::{BackupInfo, Tablespace, STATUS_DONE, STATUS_FAILED};
+use barman_cloud_core::backup_info::{BackupInfo, Error, Tablespace, STATUS_DONE, STATUS_FAILED};
 use barman_cloud_core::pyliteral::PyValue;
 use chrono::{DateTime, FixedOffset, Offset, TimeZone};
 use serde_json::Value as J;
@@ -130,8 +130,8 @@ fn built_info_saves_like_python() {
     let fx = fixtures();
     let mut b = BackupInfo::new("20261217T180001");
     common_fields(&mut b);
-    b.set("status", STATUS_DONE);
-    b.set("backup_name", "nightly \"full\" backup");
+    b.set("status", STATUS_DONE).unwrap();
+    b.set("backup_name", "nightly \"full\" backup").unwrap();
     b.set(
         "tablespaces",
         vec![
@@ -146,18 +146,21 @@ fn built_info_saves_like_python() {
                 location: "/var/lib/pg/it's tbs2".into(),
             },
         ],
-    );
-    b.set("timeline", 1i64);
-    b.set("begin_time", utc("2026-12-17T18:00:01.123456Z"));
-    b.set("end_time", utc("2026-12-17T18:02:03.654321Z"));
-    b.set("begin_xlog", "0/4000028");
-    b.set("end_xlog", "0/4000138");
-    b.set("begin_wal", "000000010000000000000004");
-    b.set("end_wal", "000000010000000000000004");
-    b.set("begin_offset", 40i64);
-    b.set("end_offset", 312i64);
-    b.set("size", 31234567i64);
-    b.set("deduplicated_size", PyValue::None);
+    )
+    .unwrap();
+    b.set("timeline", 1i64).unwrap();
+    b.set("begin_time", utc("2026-12-17T18:00:01.123456Z"))
+        .unwrap();
+    b.set("end_time", utc("2026-12-17T18:02:03.654321Z"))
+        .unwrap();
+    b.set("begin_xlog", "0/4000028").unwrap();
+    b.set("end_xlog", "0/4000138").unwrap();
+    b.set("begin_wal", "000000010000000000000004").unwrap();
+    b.set("end_wal", "000000010000000000000004").unwrap();
+    b.set("begin_offset", 40i64).unwrap();
+    b.set("end_offset", 312i64).unwrap();
+    b.set("size", 31234567i64).unwrap();
+    b.set("deduplicated_size", PyValue::None).unwrap();
     b.set(
         "backup_label",
         PyValue::Str(
@@ -170,7 +173,8 @@ fn built_info_saves_like_python() {
              START TIMELINE: 1\n"
                 .into(),
         ),
-    );
+    )
+    .unwrap();
     let d = |k: &str, v: PyValue| (PyValue::Str(k.into()), v);
     let data = |v: PyValue| PyValue::Dict(vec![d("data", v)]);
     b.set(
@@ -185,35 +189,39 @@ fn built_info_saves_like_python() {
             d("copy_time", PyValue::Float(120.62)),
             d("serialized_copy_time", PyValue::Float(0.5)),
         ]),
-    );
-    b.set("compression", "gzip");
+    )
+    .unwrap();
+    b.set("compression", "gzip").unwrap();
     assert_eq!(b.save(), fx["done_tablespaces"].0);
     assert_eq!(b.to_show_json(), fx["done_tablespaces"].1);
 
     let mut b = BackupInfo::new("20261217T190000");
     common_fields(&mut b);
-    b.set("status", STATUS_FAILED);
-    b.set("begin_time", utc("2026-12-17T19:00:00.000001Z"));
+    b.set("status", STATUS_FAILED).unwrap();
+    b.set("begin_time", utc("2026-12-17T19:00:00.000001Z"))
+        .unwrap();
     b.set(
         "error",
         "failure uploading data (connection reset: 'peer' said \"no\")",
-    );
-    b.set("timeline", 1i64);
-    b.set("begin_xlog", "0/5000028");
-    b.set("begin_wal", "000000010000000000000005");
-    b.set("begin_offset", 40i64);
-    b.set("backup_label", PyValue::None);
+    )
+    .unwrap();
+    b.set("timeline", 1i64).unwrap();
+    b.set("begin_xlog", "0/5000028").unwrap();
+    b.set("begin_wal", "000000010000000000000005").unwrap();
+    b.set("begin_offset", 40i64).unwrap();
+    b.set("backup_label", PyValue::None).unwrap();
     assert_eq!(b.save(), fx["failed"].0);
 
     // falsy literal values are dumped as None (null_repr), as are empty lists.
     let mut b = BackupInfo::new("20261205T090005");
     common_fields(&mut b);
-    b.set("copy_stats", PyValue::Dict(vec![]));
-    b.set("tablespaces", Vec::<Tablespace>::new());
+    b.set("copy_stats", PyValue::Dict(vec![])).unwrap();
+    b.set("tablespaces", Vec::<Tablespace>::new()).unwrap();
     b.set(
         "children_backup_ids",
         vec!["a".to_string(), "b".to_string()],
-    );
+    )
+    .unwrap();
     let s = b.save();
     assert!(s.contains("\ncopy_stats=None\n"), "{s}");
     assert!(s.contains("\ntablespaces=None\n"), "{s}");
@@ -225,24 +233,52 @@ fn built_info_saves_like_python() {
 }
 
 fn common_fields(b: &mut BackupInfo) {
-    b.set("version", 170002i64);
-    b.set("pgdata", "/var/lib/postgresql/data/pgdata");
-    b.set("server_name", "cloud");
-    b.set("systemid", "7446000000000000001");
-    b.set("mode", "concurrent");
+    b.set("version", 170002i64).unwrap();
+    b.set("pgdata", "/var/lib/postgresql/data/pgdata").unwrap();
+    b.set("server_name", "cloud").unwrap();
+    b.set("systemid", "7446000000000000001").unwrap();
+    b.set("mode", "concurrent").unwrap();
     b.set(
         "config_file",
         "/var/lib/postgresql/data/pgdata/postgresql.conf",
-    );
-    b.set("hba_file", "/var/lib/postgresql/data/pgdata/pg_hba.conf");
+    )
+    .unwrap();
+    b.set("hba_file", "/var/lib/postgresql/data/pgdata/pg_hba.conf")
+        .unwrap();
     b.set(
         "ident_file",
         "/var/lib/postgresql/data/pgdata/pg_ident.conf",
-    );
-    b.set("xlog_segment_size", 16777216i64);
-    b.set("data_checksums", "on");
-    b.set("summarize_wal", "off");
-    b.set("cluster_size", 31012345i64);
+    )
+    .unwrap();
+    b.set("xlog_segment_size", 16777216i64).unwrap();
+    b.set("data_checksums", "on").unwrap();
+    b.set("summarize_wal", "off").unwrap();
+    b.set("cluster_size", 31012345i64).unwrap();
+}
+
+#[test]
+fn set_rejects_unknown_fields_and_invalid_values() {
+    let mut b = BackupInfo::new("id");
+    let before = b.save();
+    assert!(matches!(b.set("begin_wall", "x"), Err(Error::UnknownField(n)) if n == "begin_wall"));
+    assert!(b.set("backup_id", "x").is_err(), "slot, not a Field");
+    assert!(matches!(
+        b.set("timeline", "abc"),
+        Err(Error::InvalidValue { .. })
+    ));
+    assert!(b.set("begin_time", "yesterday").is_err());
+    assert!(b
+        .set("tablespaces", PyValue::List(vec![PyValue::Int(1)]))
+        .is_err());
+    assert_eq!(b.save(), before, "failed set must not change anything");
+    // valid typed values and None are accepted
+    b.set("timeline", 3i64).unwrap();
+    b.set("timeline", "4").unwrap();
+    b.set("timeline", PyValue::None).unwrap();
+    assert_eq!(b.timeline().unwrap(), None);
+    // set_raw still allows anything (forward compatibility)
+    b.set_raw("zzz_future", Some("v".into()));
+    assert!(b.save().ends_with("zzz_future=v\n"));
 }
 
 #[test]
@@ -290,11 +326,13 @@ fn time_formats() {
     b.set(
         "begin_time",
         kst.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
-    );
+    )
+    .unwrap();
     b.set(
         "end_time",
         kst.with_ymd_and_hms(2026, 1, 12, 3, 4, 5).unwrap() + chrono::Duration::microseconds(7),
-    );
+    )
+    .unwrap();
     assert!(b
         .save()
         .contains("\nbegin_time=2026-01-02 03:04:05+09:00\n"));
@@ -348,8 +386,8 @@ fn built_info_loads_in_python() {
     let kst = FixedOffset::east_opt(9 * 3600).unwrap();
     let mut b = BackupInfo::new("20261217T220000");
     common_fields(&mut b);
-    b.set("status", STATUS_DONE);
-    b.set("backup_name", "it's \"named\"");
+    b.set("status", STATUS_DONE).unwrap();
+    b.set("backup_name", "it's \"named\"").unwrap();
     b.set(
         "tablespaces",
         vec![Tablespace {
@@ -357,38 +395,45 @@ fn built_info_loads_in_python() {
             oid: 16400,
             location: "/tbs/a b".into(),
         }],
-    );
+    )
+    .unwrap();
     b.set(
         "begin_time",
         kst.with_ymd_and_hms(2026, 12, 7, 22, 0, 0).unwrap(),
-    );
+    )
+    .unwrap();
     b.set(
         "end_time",
         kst.with_ymd_and_hms(2026, 12, 17, 22, 1, 0).unwrap() + chrono::Duration::microseconds(42),
-    );
-    b.set("timeline", 3i64);
-    b.set("begin_wal", "000000030000000000000010");
-    b.set("end_wal", "000000030000000000000011");
+    )
+    .unwrap();
+    b.set("timeline", 3i64).unwrap();
+    b.set("begin_wal", "000000030000000000000010").unwrap();
+    b.set("end_wal", "000000030000000000000011").unwrap();
     b.set(
         "backup_label",
         PyValue::Str("A: 'x' \"y\"\nB: \\ é\n".into()),
-    );
+    )
+    .unwrap();
     b.set(
         "copy_stats",
         PyValue::Dict(vec![
             (PyValue::Str("total_time".into()), PyValue::Float(1.0e-5)),
             (PyValue::Str("n".into()), PyValue::Int(3)),
         ]),
-    );
+    )
+    .unwrap();
     b.set(
         "included_files",
         PyValue::List(vec![PyValue::Str("/etc/x.conf".into())]),
-    );
+    )
+    .unwrap();
     b.set(
         "children_backup_ids",
         vec!["c1".to_string(), "c2".to_string()],
-    );
-    b.set("parent_backup_id", "p0");
+    )
+    .unwrap();
+    b.set("parent_backup_id", "p0").unwrap();
 
     let dir = std::env::temp_dir().join(format!("barman-rs-bi-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
