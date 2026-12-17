@@ -1,0 +1,516 @@
+//! S3 access layer (Cloudflare R2 compatible: fixed-size multipart parts).
+
+use crate::cloud_args::CloudArgs;
+use crate::exit::{CliError, ExitCode};
+use aws_sdk_s3::error::{ProvideErrorMetadata, SdkError};
+use aws_sdk_s3::primitives::ByteStream;
+use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart, Delete, ObjectIdentifier};
+use aws_sdk_s3::Client;
+use bytes::{Bytes, BytesMut};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+use tokio::io::AsyncRead;
+use tokio::sync::Semaphore;
+use tokio::task::JoinHandle;
+
+/// S3 multipart limits (`cloud_providers/aws_s3.py`).
+pub const MIN_CHUNK_SIZE: usize = 5 << 20;
+pub const MAX_CHUNKS_PER_FILE: usize = 10000;
+pub const MAX_ARCHIVE_SIZE: u64 = 1 << 40;
+pub const MAX_DELETE_BATCH_SIZE: usize = 1000;
+
+#[derive(Debug, thiserror::Error)]
+pub enum CloudError {
+    #[error("network error: {0}")]
+    Network(String),
+    #[error("not found: {0}")]
+    NotFound(String),
+    #[error("object already exists: {0}")]
+    Exists(String),
+    #[error("{0}")]
+    Other(String),
+}
+
+impl CloudError {
+    pub fn exit_code(&self) -> ExitCode {
+        match self {
+            CloudError::Network(_) => ExitCode::Network,
+            _ => ExitCode::Operation,
+        }
+    }
+}
+
+pub type Result<T> = std::result::Result<T, CloudError>;
+
+fn classify<E, R>(what: &str, e: SdkError<E, R>) -> CloudError
+where
+    E: ProvideErrorMetadata + std::error::Error + 'static,
+    R: std::fmt::Debug,
+{
+    let detail = |e: &SdkError<E, R>| {
+        let mut s = format!("{what}: {e}");
+        let mut src = std::error::Error::source(e);
+        while let Some(x) = src {
+            s.push_str(&format!(": {x}"));
+            src = x.source();
+        }
+        s
+    };
+    match &e {
+        SdkError::DispatchFailure(_) | SdkError::TimeoutError(_) => CloudError::Network(detail(&e)),
+        SdkError::ServiceError(se) => {
+            let code = se.err().code().unwrap_or("");
+            match code {
+                "NoSuchKey" | "NoSuchBucket" | "NoSuchUpload" | "NotFound" => CloudError::NotFound(detail(&e)),
+                _ => CloudError::Other(detail(&e)),
+            }
+        }
+        _ => CloudError::Other(detail(&e)),
+    }
+}
+
+fn error_code<E: ProvideErrorMetadata, R>(e: &SdkError<E, R>) -> Option<String> {
+    match e {
+        SdkError::ServiceError(se) => se.err().code().map(str::to_string),
+        _ => None,
+    }
+}
+
+/// `s3://bucket/prefix` destination.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S3Target {
+    pub bucket: String,
+    pub prefix: String,
+}
+
+impl S3Target {
+    pub fn parse(url: &str) -> std::result::Result<Self, CliError> {
+        let rest = url
+            .strip_prefix("s3://")
+            .ok_or_else(|| CliError::new(format!("Invalid s3 URL address: {url}")))?;
+        let (bucket, path) = rest.split_once('/').unwrap_or((rest, ""));
+        if bucket.is_empty() {
+            return Err(CliError::new(format!("Invalid s3 URL address: {url}")));
+        }
+        Ok(S3Target { bucket: bucket.to_string(), prefix: path.trim_matches('/').to_string() })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub key: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct UploadStats {
+    pub start_time: SystemTime,
+    pub end_time: SystemTime,
+    /// part number -> (start, end)
+    pub parts: BTreeMap<u32, (SystemTime, SystemTime)>,
+    pub size: u64,
+    /// Part sizes as reported by ListParts right before completion.
+    pub verified_part_sizes: Vec<u64>,
+}
+
+fn urlencode(s: &str) -> String {
+    let mut o = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => o.push(b as char),
+            b' ' => o.push('+'),
+            _ => o.push_str(&format!("%{b:02X}")),
+        }
+    }
+    o
+}
+
+fn tagging(tags: &[(String, String)]) -> Option<String> {
+    if tags.is_empty() {
+        None
+    } else {
+        Some(tags.iter().map(|(k, v)| format!("{}={}", urlencode(k), urlencode(v))).collect::<Vec<_>>().join("&"))
+    }
+}
+
+#[derive(Clone)]
+pub struct Store {
+    client: Client,
+    pub target: S3Target,
+    default_tags: Vec<(String, String)>,
+    jobs: usize,
+}
+
+impl Store {
+    pub async fn new(args: &CloudArgs, jobs: usize) -> std::result::Result<Store, CloudError> {
+        let target = S3Target::parse(&args.destination).map_err(|e| CloudError::Other(e.to_string()))?;
+        let region = aws_config::meta::region::RegionProviderChain::default_provider().or_else("us-east-1");
+        let mut loader = aws_config::defaults(aws_config::BehaviorVersion::latest()).region(region);
+        if let Some(p) = &args.aws_profile {
+            loader = loader.profile_name(p);
+        }
+        let mut timeout = aws_config::timeout::TimeoutConfig::builder();
+        if let Some(rt) = args.read_timeout {
+            timeout = timeout.read_timeout(Duration::from_secs(rt));
+        }
+        loader = loader.timeout_config(timeout.build());
+        let conf = loader.load().await;
+        let mut b = aws_sdk_s3::config::Builder::from(&conf)
+            // R2 does not accept the aws-chunked trailing checksums sent by default.
+            .request_checksum_calculation(aws_sdk_s3::config::RequestChecksumCalculation::WhenRequired)
+            .response_checksum_validation(aws_sdk_s3::config::ResponseChecksumValidation::WhenRequired);
+        if let Some(ep) = &args.endpoint_url {
+            b = b.endpoint_url(ep);
+        }
+        let style = args.addressing_style.as_deref();
+        // boto3 uses path style for custom endpoints unless virtual is requested.
+        if style == Some("path") || (args.endpoint_url.is_some() && style != Some("virtual")) {
+            b = b.force_path_style(true);
+        }
+        Ok(Store {
+            client: Client::from_conf(b.build()),
+            target,
+            default_tags: args.tags.clone(),
+            jobs: jobs.max(1),
+        })
+    }
+
+    fn tags_for<'a>(&'a self, over: Option<&'a [(String, String)]>) -> &'a [(String, String)] {
+        match over {
+            Some(t) if !t.is_empty() => t,
+            _ => &self.default_tags,
+        }
+    }
+
+    fn bucket(&self) -> &str {
+        &self.target.bucket
+    }
+
+    pub async fn put(&self, key: &str, bytes: Bytes, tags: Option<&[(String, String)]>) -> Result<()> {
+        self.put_inner(key, bytes, tags, false).await
+    }
+
+    /// Puts only if the key does not exist; otherwise `Err(CloudError::Exists)`.
+    pub async fn put_if_absent(&self, key: &str, bytes: Bytes, tags: Option<&[(String, String)]>) -> Result<()> {
+        self.put_inner(key, bytes, tags, true).await
+    }
+
+    async fn put_inner(&self, key: &str, bytes: Bytes, tags: Option<&[(String, String)]>, absent: bool) -> Result<()> {
+        let tagging = tagging(self.tags_for(tags));
+        for attempt in 0..2 {
+            let mut req = self
+                .client
+                .put_object()
+                .bucket(self.bucket())
+                .key(key)
+                .body(ByteStream::from(bytes.clone()))
+                .set_tagging(tagging.clone());
+            if absent {
+                req = req.if_none_match("*");
+            }
+            match req.send().await {
+                Ok(_) => return Ok(()),
+                Err(e) => match error_code(&e).as_deref() {
+                    Some("PreconditionFailed") => {
+                        return Err(CloudError::Exists(format!("Object {key} already exists in bucket {}", self.bucket())))
+                    }
+                    // 409 on concurrent conditional writes: retry once
+                    Some("ConditionalRequestConflict") if attempt == 0 => continue,
+                    _ => return Err(classify(&format!("put {key}"), e)),
+                },
+            }
+        }
+        unreachable!()
+    }
+
+    pub async fn get_stream(&self, key: &str) -> Result<impl AsyncRead + Send + Unpin> {
+        let out = self
+            .client
+            .get_object()
+            .bucket(self.bucket())
+            .key(key)
+            .send()
+            .await
+            .map_err(|e| classify(&format!("get {key}"), e))?;
+        Ok(out.body.into_async_read())
+    }
+
+    pub async fn head(&self, key: &str) -> Result<Option<u64>> {
+        match self.client.head_object().bucket(self.bucket()).key(key).send().await {
+            Ok(o) => Ok(Some(o.content_length().unwrap_or(0).max(0) as u64)),
+            Err(SdkError::ServiceError(se)) if se.raw().status().as_u16() == 404 => Ok(None),
+            Err(e) => Err(classify(&format!("head {key}"), e)),
+        }
+    }
+
+    /// Lists keys under `prefix`. With a delimiter, common prefixes are
+    /// returned as entries with a trailing-delimiter key and size 0.
+    pub async fn list(&self, prefix: &str, delimiter: Option<&str>) -> Result<Vec<Entry>> {
+        let mut out = Vec::new();
+        let mut token: Option<String> = None;
+        loop {
+            let r = self
+                .client
+                .list_objects_v2()
+                .bucket(self.bucket())
+                .prefix(prefix)
+                .set_delimiter(delimiter.map(str::to_string))
+                .set_continuation_token(token.take())
+                .send()
+                .await
+                .map_err(|e| classify(&format!("list {prefix}"), e))?;
+            for p in r.common_prefixes() {
+                if let Some(k) = p.prefix() {
+                    out.push(Entry { key: k.to_string(), size: 0 });
+                }
+            }
+            for o in r.contents() {
+                if let Some(k) = o.key() {
+                    out.push(Entry { key: k.to_string(), size: o.size().unwrap_or(0).max(0) as u64 });
+                }
+            }
+            if r.is_truncated().unwrap_or(false) {
+                token = r.next_continuation_token().map(str::to_string);
+                if token.is_none() {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    pub async fn delete_many(&self, keys: &[String]) -> Result<()> {
+        for batch in keys.chunks(MAX_DELETE_BATCH_SIZE) {
+            let objs = batch
+                .iter()
+                .map(|k| ObjectIdentifier::builder().key(k).build().map_err(|e| CloudError::Other(e.to_string())))
+                .collect::<Result<Vec<_>>>()?;
+            let del = Delete::builder()
+                .set_objects(Some(objs))
+                .quiet(true)
+                .build()
+                .map_err(|e| CloudError::Other(e.to_string()))?;
+            let r = self
+                .client
+                .delete_objects()
+                .bucket(self.bucket())
+                .delete(del)
+                .send()
+                .await
+                .map_err(|e| classify("delete_objects", e))?;
+            if let Some(err) = r.errors().first() {
+                return Err(CloudError::Other(format!(
+                    "delete {}: {} {}",
+                    err.key().unwrap_or("?"),
+                    err.code().unwrap_or(""),
+                    err.message().unwrap_or("")
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Starts a multipart upload whose parts (except the last) are exactly `part_size` bytes.
+    pub async fn multipart(&self, key: &str, part_size: usize, tags: &[(String, String)]) -> Result<MultipartWriter> {
+        if part_size < MIN_CHUNK_SIZE {
+            return Err(CloudError::Other(format!("part size {part_size} is below the minimum {MIN_CHUNK_SIZE}")));
+        }
+        let tags = if tags.is_empty() { &self.default_tags[..] } else { tags };
+        let r = self
+            .client
+            .create_multipart_upload()
+            .bucket(self.bucket())
+            .key(key)
+            .set_tagging(tagging(tags))
+            .send()
+            .await
+            .map_err(|e| classify(&format!("create multipart {key}"), e))?;
+        let upload_id = r
+            .upload_id()
+            .ok_or_else(|| CloudError::Other("no upload id returned".into()))?
+            .to_string();
+        Ok(MultipartWriter {
+            client: self.client.clone(),
+            bucket: self.target.bucket.clone(),
+            key: key.to_string(),
+            upload_id,
+            part_size,
+            buf: BytesMut::new(),
+            next_part: 1,
+            total: 0,
+            sem: Arc::new(Semaphore::new(self.jobs)),
+            tasks: Vec::new(),
+            start_time: SystemTime::now(),
+        })
+    }
+}
+
+type PartResult = Result<(u32, String, SystemTime, SystemTime)>;
+
+pub struct MultipartWriter {
+    client: Client,
+    bucket: String,
+    key: String,
+    upload_id: String,
+    part_size: usize,
+    buf: BytesMut,
+    next_part: u32,
+    total: u64,
+    sem: Arc<Semaphore>,
+    tasks: Vec<JoinHandle<PartResult>>,
+    start_time: SystemTime,
+}
+
+impl MultipartWriter {
+    /// Buffers `buf`; every time exactly `part_size` bytes are available a part is uploaded.
+    pub async fn write(&mut self, buf: &[u8]) -> Result<()> {
+        self.total += buf.len() as u64;
+        if self.total > MAX_ARCHIVE_SIZE {
+            return Err(CloudError::Other(format!("object exceeds the maximum size of {MAX_ARCHIVE_SIZE} bytes")));
+        }
+        self.buf.extend_from_slice(buf);
+        while self.buf.len() >= self.part_size {
+            let part = self.buf.split_to(self.part_size).freeze();
+            self.spawn_part(part).await?;
+        }
+        Ok(())
+    }
+
+    async fn spawn_part(&mut self, data: Bytes) -> Result<()> {
+        if self.next_part as usize > MAX_CHUNKS_PER_FILE {
+            return Err(CloudError::Other(format!("more than {MAX_CHUNKS_PER_FILE} parts; increase the part size")));
+        }
+        // Bounds in-flight memory to `jobs` parts.
+        let permit = self.sem.clone().acquire_owned().await.map_err(|e| CloudError::Other(e.to_string()))?;
+        let n = self.next_part;
+        self.next_part += 1;
+        let (client, bucket, key, uid) = (self.client.clone(), self.bucket.clone(), self.key.clone(), self.upload_id.clone());
+        self.tasks.push(tokio::spawn(async move {
+            let _permit = permit;
+            let start = SystemTime::now();
+            let r = client
+                .upload_part()
+                .bucket(bucket)
+                .key(&key)
+                .upload_id(uid)
+                .part_number(n as i32)
+                .body(ByteStream::from(data))
+                .send()
+                .await
+                .map_err(|e| classify(&format!("upload part {n} of {key}"), e))?;
+            let etag = r.e_tag().ok_or_else(|| CloudError::Other("no etag returned".into()))?.to_string();
+            Ok((n, etag, start, SystemTime::now()))
+        }));
+        Ok(())
+    }
+
+    /// Uploads the remainder, verifies part sizes via ListParts and completes the upload.
+    pub async fn finish(mut self) -> Result<UploadStats> {
+        match self.finish_inner().await {
+            Ok(s) => Ok(s),
+            Err(e) => {
+                self.abort_inner().await;
+                Err(e)
+            }
+        }
+    }
+
+    async fn finish_inner(&mut self) -> Result<UploadStats> {
+        if !self.buf.is_empty() || self.next_part == 1 {
+            let rest = self.buf.split().freeze();
+            self.spawn_part(rest).await?;
+        }
+        let mut parts = BTreeMap::new();
+        let mut completed = Vec::new();
+        for t in std::mem::take(&mut self.tasks) {
+            let (n, etag, s, e) = t.await.map_err(|e| CloudError::Other(format!("upload task failed: {e}")))??;
+            parts.insert(n, (s, e));
+            completed.push((n, etag));
+        }
+        completed.sort_by_key(|(n, _)| *n);
+
+        let verified = self.list_part_sizes().await?;
+        let count = completed.len();
+        let ok = verified.len() == count
+            && verified.iter().take(count - 1).all(|s| *s == self.part_size as u64)
+            && verified.last().is_some_and(|s| *s <= self.part_size as u64);
+        if !ok {
+            return Err(CloudError::Other(format!("uploaded part sizes are not uniform: {verified:?}")));
+        }
+
+        let cmu = CompletedMultipartUpload::builder()
+            .set_parts(Some(
+                completed
+                    .into_iter()
+                    .map(|(n, etag)| CompletedPart::builder().part_number(n as i32).e_tag(etag).build())
+                    .collect(),
+            ))
+            .build();
+        self.client
+            .complete_multipart_upload()
+            .bucket(&self.bucket)
+            .key(&self.key)
+            .upload_id(&self.upload_id)
+            .multipart_upload(cmu)
+            .send()
+            .await
+            .map_err(|e| classify(&format!("complete multipart {}", self.key), e))?;
+        Ok(UploadStats {
+            start_time: self.start_time,
+            end_time: SystemTime::now(),
+            parts,
+            size: self.total,
+            verified_part_sizes: verified,
+        })
+    }
+
+    async fn list_part_sizes(&self) -> Result<Vec<u64>> {
+        let mut sizes = Vec::new();
+        let mut marker: Option<String> = None;
+        loop {
+            let r = self
+                .client
+                .list_parts()
+                .bucket(&self.bucket)
+                .key(&self.key)
+                .upload_id(&self.upload_id)
+                .set_part_number_marker(marker.take())
+                .send()
+                .await
+                .map_err(|e| classify("list parts", e))?;
+            sizes.extend(r.parts().iter().map(|p| p.size().unwrap_or(0).max(0) as u64));
+            if r.is_truncated().unwrap_or(false) {
+                marker = r.next_part_number_marker().map(str::to_string);
+                if marker.is_none() {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        Ok(sizes)
+    }
+
+    async fn abort_inner(&mut self) {
+        for t in std::mem::take(&mut self.tasks) {
+            t.abort();
+            let _ = t.await;
+        }
+        let _ = self
+            .client
+            .abort_multipart_upload()
+            .bucket(&self.bucket)
+            .key(&self.key)
+            .upload_id(&self.upload_id)
+            .send()
+            .await;
+    }
+
+    /// Aborts the upload, discarding all uploaded parts.
+    pub async fn abort(mut self) {
+        self.abort_inner().await;
+    }
+}

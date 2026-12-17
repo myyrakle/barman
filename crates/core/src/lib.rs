@@ -1,1 +1,6 @@
 //! barman-cloud core library.
+#![allow(dead_code)]
+
+pub mod cloud_args;
+pub mod exit;
+pub mod s3;
