@@ -28,3 +28,9 @@ it-bin:
 	  -v barman-rs-it-target:/target -v $(CURDIR)/$(COMPAT_DIR)/pg/bin:/out \
 	  -e CARGO_TARGET_DIR=/target -w /src $(IT_RUST_IMAGE) \
 	  sh -c 'cargo build --release --locked -p barman-cloud-cli && cp /target/release/barman-cloud /out/barman-cloud.new && mv /out/barman-cloud.new /out/barman-cloud'
+
+# gzip throughput, Rust (flate2 zlib-rs) vs Python zlib (oracle venv). Real
+# data: `make bench-gzip BENCH_GZIP_FILE=/path/to/pgdata-base.tar`.
+.PHONY: bench-gzip
+bench-gzip:
+	BENCH_GZIP_FILE=$(BENCH_GZIP_FILE) cargo test --release -p barman-cloud-core --test bench_gzip -- --ignored --nocapture
