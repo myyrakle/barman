@@ -124,16 +124,7 @@ fn unsupported_suffix_errors() {
 /// false = skip (BARMAN_RS_IT unset). With BARMAN_RS_IT=1 a missing oracle
 /// (python or `zstandard`) fails loudly.
 fn oracle_ready() -> bool {
-    if std::env::var("BARMAN_RS_IT").ok().as_deref() != Some("1") {
-        return false;
-    }
-    let out = common::oracle("python", &["-c", "import zstandard, barman.clients.cloud_compression"]);
-    assert!(
-        out.status.success(),
-        "oracle python / zstandard missing (make oracle-venv): {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    true
+    common::oracle_ready("import zstandard, barman.clients.cloud_compression")
 }
 
 fn script() -> String {

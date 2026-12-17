@@ -18,7 +18,8 @@ chrono = { version = "0.4.46", default-features = false, features = ["std", "clo
 serde_json = { version = "1.0.157", features = ["preserve_order", "float_roundtrip"] }
 zstd = { version = "0.14.5", features = ["zstdmt"] }
 flate2 = "1.1.11"
+tar = "0.4.47"
+libc = "0.2"
 
 [dev-dependencies]
 serde_json = "1.0.157"
-tar = "0.4.47"

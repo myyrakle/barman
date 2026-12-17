@@ -37,3 +37,27 @@ pub fn oracle(cmd: &str, args: &[&str]) -> Output {
         .output()
         .unwrap_or_else(|e| panic!("failed to run oracle {}: {e}", bin.display()))
 }
+
+/// Gate for oracle (original Python barman) tests: `false` (skip) when
+/// `BARMAN_RS_IT` is unset; when it is `1`, panics loudly if the oracle venv
+/// cannot run `python -c <imports>` (run `make oracle-venv`).
+pub fn oracle_ready(imports: &str) -> bool {
+    if std::env::var("BARMAN_RS_IT").ok().as_deref() != Some("1") {
+        return false;
+    }
+    let out = oracle("python", &["-c", imports]);
+    assert!(
+        out.status.success(),
+        "oracle python missing or broken (make oracle-venv): {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    true
+}
+
+/// Path of a helper script in tests/compat/oracle.
+pub fn oracle_script(name: &str) -> String {
+    format!(
+        "{}/../../tests/compat/oracle/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    )
+}

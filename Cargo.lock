@@ -570,6 +570,7 @@ dependencies = [
  "chrono",
  "clap",
  "flate2",
+ "libc",
  "serde_json",
  "tar",
  "thiserror",
