@@ -47,6 +47,9 @@ def main(argv):
     elif cmd == "wal-zst":
         with open(argv[2], "rb") as f, open(argv[3], "wb") as o:
             o.write(cloud_compression.compress(f, "zstd", None).read())
+    elif cmd == "wal-ungz":
+        with open(argv[2], "rb") as f, open(argv[3], "wb") as o:
+            cloud_compression.decompress_to_file(f, o, "gzip")
     elif cmd == "wal-unzst":
         with open(argv[2], "rb") as f, open(argv[3], "wb") as o:
             cloud_compression.decompress_to_file(f, o, "zstd")

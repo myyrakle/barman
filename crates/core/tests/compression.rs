@@ -23,7 +23,7 @@ fn sample(len: usize) -> Vec<u8> {
 #[test]
 fn zstd_roundtrip_mt() {
     let data = sample(64 << 20);
-    let mut w = compress_writer(Compression::Zstd, Vec::new(), None).unwrap();
+    let mut w = encoder(Compression::Zstd, Vec::new()).unwrap();
     for chunk in data.chunks(1 << 20) {
         w.write_all(chunk).unwrap();
     }
@@ -51,16 +51,52 @@ fn zstd_multi_frame_and_gzip_multi_member_read() {
     assert_eq!(s, "abcdef");
 }
 
-#[test]
-fn boxed_encoder_finishes_on_drop() {
-    let path = std::env::temp_dir().join(format!("bcrs-drop-{}.zst", std::process::id()));
-    {
-        let mut w = encoder(Compression::Zstd, std::fs::File::create(&path).unwrap()).unwrap();
-        w.write_all(b"hello").unwrap();
+struct FailingWriter;
+impl Write for FailingWriter {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::new(std::io::ErrorKind::Other, "disk full"))
     }
-    let out = std::fs::read(&path).unwrap();
+    fn flush(&mut self) -> std::io::Result<()> {
+        Err(std::io::Error::new(std::io::ErrorKind::Other, "disk full"))
+    }
+}
+
+#[test]
+fn finish_surfaces_sink_errors() {
+    for c in [Compression::Gzip, Compression::Zstd, Compression::None] {
+        let mut w = encoder(c, FailingWriter).unwrap();
+        let _ = w.write_all(&sample(1 << 20)); // may or may not fail (buffering)
+        let err = w.finish().err().unwrap_or_else(|| panic!("{c:?}: finish() hid the sink error"));
+        assert!(err.to_string().contains("disk full"), "{c:?}: {err}");
+    }
+    let r = compress_file(Compression::Zstd, &b"hello"[..], FailingWriter, None);
+    assert!(r.is_err());
+}
+
+#[test]
+fn finish_returns_complete_stream() {
+    let mut w = encoder(Compression::Zstd, Vec::new()).unwrap();
+    w.write_all(b"hello").unwrap();
+    let out = w.finish().unwrap();
     assert_eq!(zstd::decode_all(&out[..]).unwrap(), b"hello");
-    std::fs::remove_file(&path).ok();
+}
+
+#[test]
+fn wal_defaults_and_level_semantics() {
+    assert_eq!(CompressionLevel::resolve(None, Compression::Gzip), 6);
+    assert_eq!(CompressionLevel::resolve(None, Compression::Zstd), 4);
+    assert_eq!(CompressionLevel::resolve(Some(CompressionLevel::Low), Compression::Gzip), 1);
+    assert_eq!(CompressionLevel::resolve(Some(CompressionLevel::High), Compression::Zstd), 9);
+    assert_eq!(CompressionLevel::resolve(Some(CompressionLevel::Int(99)), Compression::Gzip), 9);
+    assert_eq!(CompressionLevel::resolve(Some(CompressionLevel::Int(0)), Compression::Gzip), 1);
+    assert_eq!(CompressionLevel::resolve(Some(CompressionLevel::Int(-99)), Compression::Zstd), -22);
+    assert_eq!(CompressionLevel::parse("HIGH").unwrap(), CompressionLevel::High);
+    assert_eq!(CompressionLevel::parse("-5").unwrap(), CompressionLevel::Int(-5));
+    assert!(CompressionLevel::parse("fast").is_err());
+    assert!(CompressionLevel::parse("-").is_err());
+    // WAL zstd is a single frame (single-threaded)
+    let out = compress_file(Compression::Zstd, &sample(1 << 20)[..], Vec::new(), None).unwrap();
+    assert_eq!(zstd::zstd_safe::find_frame_compressed_size(&out).unwrap(), out.len());
 }
 
 #[test]
@@ -83,6 +119,21 @@ fn unsupported_suffix_errors() {
     for k in ["x.tar.lz4", "x.tar.bz2", "x.snappy", "x.xz"] {
         assert!(matches!(Compression::from_key_suffix(k), Err(CompressionError::Unsupported(_))), "{k}");
     }
+}
+
+/// false = skip (BARMAN_RS_IT unset). With BARMAN_RS_IT=1 a missing oracle
+/// (python or `zstandard`) fails loudly.
+fn oracle_ready() -> bool {
+    if std::env::var("BARMAN_RS_IT").ok().as_deref() != Some("1") {
+        return false;
+    }
+    let out = common::oracle("python", &["-c", "import zstandard, barman.clients.cloud_compression"]);
+    assert!(
+        out.status.success(),
+        "oracle python / zstandard missing (make oracle-venv): {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    true
 }
 
 fn script() -> String {
@@ -112,14 +163,16 @@ fn sha(d: &[u8]) -> String {
 
 #[test]
 fn python_reads_rust_zstd_tar() {
-    if common::minio().is_none() {
+    if !oracle_ready() {
         return;
     }
     let members: Vec<(&str, Vec<u8>)> = vec![("a.txt", sample(3 << 20)), ("dir/b.bin", b"xyz".repeat(100_000))];
     let tarball = build_tar(&members);
     let path = std::env::temp_dir().join(format!("bcrs-py-{}.tar.zst", std::process::id()));
     let f = std::fs::File::create(&path).unwrap();
-    compress_file(Compression::Zstd, &tarball[..], f, None).unwrap();
+    let mut w = encoder(Compression::Zstd, f).unwrap();
+    w.write_all(&tarball).unwrap();
+    w.finish().unwrap();
     let out = common::oracle("python", &[&script(), "read", "zst", path.to_str().unwrap()]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let got = String::from_utf8(out.stdout).unwrap();
@@ -130,13 +183,15 @@ fn python_reads_rust_zstd_tar() {
 
 #[test]
 fn python_reads_rust_gzip_tar() {
-    if common::minio().is_none() {
+    if !oracle_ready() {
         return;
     }
     let members: Vec<(&str, Vec<u8>)> = vec![("a.txt", sample(1 << 20))];
     let tarball = build_tar(&members);
     let path = std::env::temp_dir().join(format!("bcrs-py-{}.tar.gz", std::process::id()));
-    compress_file(Compression::Gzip, &tarball[..], std::fs::File::create(&path).unwrap(), None).unwrap();
+    let mut w = encoder(Compression::Gzip, std::fs::File::create(&path).unwrap()).unwrap();
+    w.write_all(&tarball).unwrap();
+    w.finish().unwrap();
     let out = common::oracle("python", &[&script(), "read", "gz", path.to_str().unwrap()]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("a.txt {} {}\n", members[0].1.len(), sha(&members[0].1)));
@@ -145,7 +200,7 @@ fn python_reads_rust_gzip_tar() {
 
 #[test]
 fn rust_reads_python_gzip() {
-    if common::minio().is_none() {
+    if !oracle_ready() {
         return;
     }
     let path = std::env::temp_dir().join(format!("bcrs-pygz-{}.tar.gz", std::process::id()));
@@ -166,7 +221,7 @@ fn rust_reads_python_gzip() {
 
 #[test]
 fn wal_file_level_interop_with_python() {
-    if common::minio().is_none() {
+    if !oracle_ready() {
         return;
     }
     let data = sample(2 << 20);
@@ -174,7 +229,7 @@ fn wal_file_level_interop_with_python() {
     let [plain, z, back] = ["plain", "z", "back"].map(|n| std::env::temp_dir().join(format!("bcrs-wal-{pid}-{n}")));
     std::fs::write(&plain, &data).unwrap();
     // rust -> python
-    compress_file(Compression::Zstd, &data[..], std::fs::File::create(&z).unwrap(), Some(4)).unwrap();
+    compress_file(Compression::Zstd, &data[..], std::fs::File::create(&z).unwrap(), Some(CompressionLevel::Int(4))).unwrap();
     let out = common::oracle("python", &[&script(), "wal-unzst", z.to_str().unwrap(), back.to_str().unwrap()]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(std::fs::read(&back).unwrap() == data);
@@ -184,6 +239,13 @@ fn wal_file_level_interop_with_python() {
     let mut sink = Vec::new();
     decompress_to_file(Compression::Zstd, std::fs::File::open(&z).unwrap(), &mut sink).unwrap();
     assert!(sink == data);
+    // rust gzip WAL -> python decompress_to_file(.., "gzip")
+    let gz = std::env::temp_dir().join(format!("bcrs-wal-{pid}-gz"));
+    compress_file(Compression::Gzip, &data[..], std::fs::File::create(&gz).unwrap(), None).unwrap();
+    let out = common::oracle("python", &[&script(), "wal-ungz", gz.to_str().unwrap(), back.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(std::fs::read(&back).unwrap() == data);
+    std::fs::remove_file(&gz).ok();
     for p in [plain, z, back] {
         std::fs::remove_file(p).ok();
     }

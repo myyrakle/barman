@@ -5,7 +5,12 @@
 //! read it). Readers accept everything the original writes: multi-member gzip
 //! and multi-frame zstd.
 //!
-//! WAL files use the same codecs; see [`compress_file`] / [`decompress_to_file`].
+//! WAL files use the same codecs but the original's WAL defaults (gzip 6,
+//! zstd 4, single thread; `--compression-level` semantics of
+//! `barman.compression`): see [`compress_file`] / [`decompress_to_file`].
+//!
+//! IMPORTANT: always call [`CompressWriter::finish`]; a stream that is only
+//! dropped is finished best-effort and any error is lost (truncated output).
 
 use crate::exit::CliError;
 use flate2::read::MultiGzDecoder;
@@ -123,8 +128,10 @@ enum Inner<W: Write> {
     Zstd(zstd::Encoder<'static, W>),
 }
 
-/// Compressing writer. [`finish`](Self::finish) terminates the stream and
-/// reports errors; dropping it also finishes the stream, but ignores errors.
+/// Compressing writer. Call [`finish`](Self::finish) to terminate the stream
+/// and learn about write errors. Dropping an unfinished writer finishes the
+/// stream best-effort only (errors are lost, a warning is printed), so a
+/// caller must never rely on Drop to produce a complete backup.
 pub struct CompressWriter<W: Write> {
     inner: Option<Inner<W>>,
 }
@@ -161,52 +168,97 @@ impl<W: Write> Write for CompressWriter<W> {
 
 impl<W: Write> Drop for CompressWriter<W> {
     fn drop(&mut self) {
-        match self.inner.take() {
-            Some(Inner::None(mut w)) => {
-                let _ = w.flush();
-            }
-            Some(Inner::Gzip(e)) => {
-                let _ = e.finish();
-            }
-            Some(Inner::Zstd(e)) => {
-                let _ = e.finish();
-            }
-            None => {}
-        }
+        let Some(inner) = self.inner.take() else { return };
+        eprintln!("warning: compression stream dropped without finish(); output may be incomplete");
+        let _ = match inner {
+            Inner::None(mut w) => w.flush(),
+            Inner::Gzip(e) => e.finish().map(drop),
+            Inner::Zstd(e) => e.finish().map(drop),
+        };
     }
 }
 
-/// Concrete-typed encoder; `level` overrides the default (gzip 9 / zstd env).
-pub fn compress_writer<W: Write>(c: Compression, w: W, level: Option<i32>) -> Result<CompressWriter<W>, CliError> {
+fn build<W: Write>(c: Compression, w: W, gzip_level: u32, zstd_level: i32, threads: u32) -> Result<CompressWriter<W>, CliError> {
     let inner = match c {
         Compression::None => Inner::None(w),
-        Compression::Gzip => {
-            let lvl = match level {
-                None => GZIP_TAR_LEVEL,
-                Some(l) if (0..=9).contains(&l) => l as u32,
-                Some(l) => return Err(CliError::new(format!("Invalid gzip compression level: {l}"))),
-            };
-            Inner::Gzip(GzEncoder::new(w, flate2::Compression::new(lvl)))
-        }
+        Compression::Gzip => Inner::Gzip(GzEncoder::new(w, flate2::Compression::new(gzip_level))),
         Compression::Zstd => {
-            let threads = zstd_threads_from_env()?;
-            let lvl = match level {
-                Some(l) => l,
-                None => zstd_level_from_env()?,
-            };
-            let mut e = zstd::Encoder::new(w, lvl).map_err(|e| CliError::new(format!("zstd init failed: {e}")))?;
-            // nbWorkers > 0 still yields a single frame.
-            e.multithread(threads)
-                .map_err(|e| CliError::new(format!("zstd multithread init failed: {e}")))?;
+            let mut e = zstd::Encoder::new(w, zstd_level).map_err(|e| CliError::new(format!("zstd init failed: {e}")))?;
+            if threads > 0 {
+                // nbWorkers > 0 still yields a single frame.
+                e.multithread(threads)
+                    .map_err(|e| CliError::new(format!("zstd multithread init failed: {e}")))?;
+            }
             Inner::Zstd(e)
         }
     };
     Ok(CompressWriter { inner: Some(inner) })
 }
 
-/// Streaming encoder (tar base backups). Finishes the stream on drop.
-pub fn encoder<W: Write + 'static>(c: Compression, w: W) -> Result<Box<dyn Write>, CliError> {
-    Ok(Box::new(compress_writer(c, w, None)?))
+/// Base-backup tar encoder: gzip level 9 (Python `tarfile` `w|gz`), zstd with
+/// level/threads from `BARMAN_RS_ZSTD_LEVEL` / `BARMAN_RS_ZSTD_THREADS`.
+/// Callers MUST call `finish()`.
+pub fn encoder<W: Write>(c: Compression, w: W) -> Result<CompressWriter<W>, CliError> {
+    let (lvl, threads) = if c == Compression::Zstd {
+        (zstd_level_from_env()?, zstd_threads_from_env()?)
+    } else {
+        (DEFAULT_ZSTD_LEVEL, 0)
+    };
+    build(c, w, GZIP_TAR_LEVEL, lvl, threads)
+}
+
+/// `--compression-level` value (port of `config.parse_compression_level`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompressionLevel {
+    Low,
+    Medium,
+    High,
+    Int(i32),
+}
+
+impl CompressionLevel {
+    /// Accepts `low`/`medium`/`high` (case-insensitive) or any integer
+    /// (negative allowed, like the original).
+    pub fn parse(value: &str) -> Result<CompressionLevel, CliError> {
+        let v = value.to_lowercase();
+        if !v.is_empty() && v.trim_start_matches('-').chars().all(|c| c.is_ascii_digit()) && v.trim_start_matches('-') != "" {
+            return v
+                .parse::<i32>()
+                .map(CompressionLevel::Int)
+                .map_err(|_| CliError::new(format!("Invalid compression level: '{value}'")));
+        }
+        match v.as_str() {
+            "low" => Ok(CompressionLevel::Low),
+            "medium" => Ok(CompressionLevel::Medium),
+            "high" => Ok(CompressionLevel::High),
+            _ => Err(CliError::new(format!(
+                "Invalid value: '{value}' (must be one in [low, medium, high] or an acceptable integer)"
+            ))),
+        }
+    }
+
+    /// Resolves like `barman.compression.Compressor.__init__`: integers are
+    /// clamped to the algorithm's range, names map to per-algorithm levels,
+    /// no level means medium. gzip: 1..9 (1/6/9); zstd: -22..22 (1/4/9).
+    pub fn resolve(level: Option<CompressionLevel>, c: Compression) -> i32 {
+        let (min, max, low, med, high) = match c {
+            Compression::Zstd => (-22, 22, 1, 4, 9),
+            _ => (1, 9, 1, 6, 9),
+        };
+        match level {
+            Some(CompressionLevel::Int(n)) => n.clamp(min, max),
+            Some(CompressionLevel::Low) => low,
+            Some(CompressionLevel::High) => high,
+            Some(CompressionLevel::Medium) | None => med,
+        }
+    }
+}
+
+/// WAL encoder with the original's semantics: gzip default 6, zstd default 4,
+/// single-threaded. Callers MUST call `finish()`.
+pub fn wal_encoder<W: Write>(c: Compression, w: W, level: Option<CompressionLevel>) -> Result<CompressWriter<W>, CliError> {
+    let l = CompressionLevel::resolve(level, c);
+    build(c, w, l.max(0) as u32, l, 0)
 }
 
 /// Streaming decoder; reads multi-member gzip and multi-frame zstd.
@@ -219,10 +271,9 @@ pub fn decoder<R: Read + 'static>(c: Compression, r: R) -> io::Result<Box<dyn Re
     })
 }
 
-/// WAL-level API: compress everything from `src` into `dst` (e.g. for
-/// wal-archive). `level` is the `--compression-level` value if given.
-pub fn compress_file<R: Read, W: Write>(c: Compression, mut src: R, dst: W, level: Option<i32>) -> Result<W, CliError> {
-    let mut w = compress_writer(c, dst, level)?;
+/// WAL-level API: compress everything from `src` into `dst` (wal-archive).
+pub fn compress_file<R: Read, W: Write>(c: Compression, mut src: R, dst: W, level: Option<CompressionLevel>) -> Result<W, CliError> {
+    let mut w = wal_encoder(c, dst, level)?;
     io::copy(&mut src, &mut w).map_err(|e| CliError::new(format!("compression failed: {e}")))?;
     w.finish().map_err(|e| CliError::new(format!("compression failed: {e}")))
 }
