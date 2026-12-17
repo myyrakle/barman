@@ -52,6 +52,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
       ln -s barman-cloud "barman-cloud-$c"; \
     done
 
+# Just the Rust binaries, for `docker buildx build --target rustbin -o type=local,dest=DIR`
+# (tests/bench/backup_bench.sh). Not part of the final image.
+FROM scratch AS rustbin
+COPY --from=rustbuilder /out/venv /venv
+
 # --- final ---------------------------------------------------------------------
 FROM gcr.io/distroless/static-debian12:nonroot
 
