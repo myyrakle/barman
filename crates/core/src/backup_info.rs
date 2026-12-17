@@ -397,6 +397,21 @@ impl BackupInfo {
     pub fn cluster_size(&self) -> Result<Option<i64>> {
         self.int_field("cluster_size")
     }
+    pub fn deduplicated_size(&self) -> Result<Option<i64>> {
+        self.int_field("deduplicated_size")
+    }
+    pub fn whpg_dbid(&self) -> Result<Option<i64>> {
+        self.int_field("whpg_dbid")
+    }
+    pub fn whpg_version(&self) -> Result<Option<i64>> {
+        self.int_field("whpg_version")
+    }
+    pub fn data_checksums(&self) -> Option<&str> {
+        self.str_field("data_checksums")
+    }
+    pub fn summarize_wal(&self) -> Option<&str> {
+        self.str_field("summarize_wal")
+    }
     /// Defaults to 16 MiB when absent (Python `Field` default).
     pub fn xlog_segment_size(&self) -> Result<Option<i64>> {
         self.int_field("xlog_segment_size")

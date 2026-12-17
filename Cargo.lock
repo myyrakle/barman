@@ -555,7 +555,10 @@ name = "barman-cloud-cli"
 version = "0.1.0"
 dependencies = [
  "barman-cloud-core",
+ "bytes",
  "clap",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

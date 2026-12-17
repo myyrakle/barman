@@ -11,3 +11,8 @@ path = "src/main.rs"
 [dependencies]
 barman-cloud-core = { path = "../core" }
 clap = { version = "4", features = ["derive"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+
+[dev-dependencies]
+serde_json = "1"
+bytes = "1"

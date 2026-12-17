@@ -2,6 +2,10 @@
 #![allow(dead_code)]
 
 pub mod backup_info;
+pub mod catalog;
+pub mod log;
+pub mod pyjson;
+pub mod render;
 pub mod cloud_args;
 pub mod compression;
 pub mod exclude;

@@ -23,6 +23,6 @@ fn symlink_help_exits_0() {
 
 #[test]
 fn subcommand_form_and_stub_exit_4() {
-    let st = Command::new(BIN).args(["barman-cloud-backup-list", "x"]).status().unwrap();
+    let st = Command::new(BIN).args(["barman-cloud-backup-delete", "x"]).status().unwrap();
     assert_eq!(st.code(), Some(4));
 }

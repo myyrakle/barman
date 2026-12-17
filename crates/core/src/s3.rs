@@ -26,6 +26,8 @@ pub enum CloudError {
     Network(String),
     #[error("not found: {0}")]
     NotFound(String),
+    #[error("{0}")]
+    NoSuchBucket(String),
     #[error("object already exists: {0}")]
     Exists(String),
     #[error("{0}")]
@@ -61,9 +63,15 @@ where
         SdkError::DispatchFailure(_) | SdkError::TimeoutError(_) => CloudError::Network(detail(&e)),
         SdkError::ServiceError(se) => {
             let code = se.err().code().unwrap_or("");
+            // boto3 style: "An error occurred (Code) when calling the X operation: message"
+            let detail = format!(
+                "An error occurred ({code}) when calling {what}: {}",
+                se.err().message().unwrap_or("")
+            );
             match code {
-                "NoSuchKey" | "NoSuchBucket" | "NoSuchUpload" | "NotFound" => CloudError::NotFound(detail(&e)),
-                _ => CloudError::Other(detail(&e)),
+                "NoSuchBucket" => CloudError::NoSuchBucket(detail),
+                "NoSuchKey" | "NoSuchUpload" | "NotFound" => CloudError::NotFound(detail),
+                _ => CloudError::Other(detail),
             }
         }
         _ => CloudError::Other(detail(&e)),
@@ -246,6 +254,27 @@ impl Store {
             Ok(o) => Ok(Some(o.content_length().unwrap_or(0).max(0) as u64)),
             Err(SdkError::ServiceError(se)) if se.raw().status().as_u16() == 404 => Ok(None),
             Err(e) => Err(classify(&format!("head {key}"), e)),
+        }
+    }
+
+    /// `head_bucket` like `S3CloudInterface._check_bucket_existence`:
+    /// `Ok(false)` for 404, an error for permission problems and network failures.
+    pub async fn bucket_exists(&self) -> Result<bool> {
+        match self.client.head_bucket().bucket(self.bucket()).send().await {
+            Ok(_) => Ok(true),
+            Err(SdkError::ServiceError(se)) => match se.raw().status().as_u16() {
+                404 => Ok(false),
+                403 => Err(CloudError::Other(format!(
+                    "Permission denied when accessing bucket '{}'. Verify that the configured credentials have sufficient permissions",
+                    self.bucket()
+                ))),
+                400 => Err(CloudError::Other(format!(
+                    "Bad request when accessing bucket '{}'. This may indicate invalid or misconfigured credentials",
+                    self.bucket()
+                ))),
+                code => Err(CloudError::Other(format!("head bucket '{}': HTTP {code}", self.bucket()))),
+            },
+            Err(e) => Err(classify("head bucket", e)),
         }
     }
 

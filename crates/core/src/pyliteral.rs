@@ -95,7 +95,7 @@ fn write_seq(items: &[PyValue], out: &mut String) {
 
 /// `float.__repr__`: shortest round-trip digits, laid out with CPython rules
 /// (fixed notation for -4 <= exp10 < 16, otherwise `d.ddde+XX`).
-fn float_repr(f: f64) -> String {
+pub fn float_repr(f: f64) -> String {
     if f.is_nan() {
         return "nan".into();
     }
