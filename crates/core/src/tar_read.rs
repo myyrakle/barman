@@ -327,8 +327,17 @@ pub fn extract<R: Read>(r: R, dst: &Path) -> io::Result<()> {
                     }
                     Ok(_) => return Err(ctx(invalid("exists and is not a directory".into()))),
                 }
+                // Record the canonical path: every component is then a real
+                // directory, and extract never removes a real directory, so a
+                // later entry cannot swap a symlink in under this path.
+                let canon = fs::canonicalize(&target).map_err(ctx)?;
+                if !canon.starts_with(&root) {
+                    return Err(ctx(invalid(
+                        "directory resolves outside the destination".into(),
+                    )));
+                }
                 dirs.push(DirMeta {
-                    path: target,
+                    path: canon,
                     mode,
                     times,
                     owner,
@@ -402,10 +411,42 @@ pub fn extract<R: Read>(r: R, dst: &Path) -> io::Result<()> {
     }
     // Directory metadata last, deepest first (contents changed their mtime and
     // a read-only mode would have blocked writing into them).
+    // A directory listed twice keeps the metadata of its LAST entry (as GNU tar).
+    let mut seen = std::collections::HashSet::new();
     for d in dirs.iter().rev() {
-        apply_owner(&d.path, &d.owner)?;
-        fs::set_permissions(&d.path, fs::Permissions::from_mode(d.mode))?;
-        set_times(&d.path, &d.times)?;
+        if !seen.insert(d.path.clone()) {
+            continue;
+        }
+        apply_dir_meta(d)
+            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", d.path.display())))?;
+    }
+    Ok(())
+}
+
+/// Apply owner, mode and mtime to a directory through an fd opened with
+/// `O_NOFOLLOW | O_DIRECTORY`, so a symlink at the final component is never
+/// followed (fails with ELOOP/ENOTDIR instead).
+fn apply_dir_meta(d: &DirMeta) -> io::Result<()> {
+    let f = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(&d.path)?;
+    if let Some(o) = &d.owner {
+        std::os::unix::fs::fchown(&f, Some(o.uid), Some(o.gid))?;
+    }
+    f.set_permissions(fs::Permissions::from_mode(d.mode))?;
+    let ts = [
+        libc::timespec {
+            tv_sec: 0,
+            tv_nsec: libc::UTIME_OMIT,
+        },
+        libc::timespec {
+            tv_sec: d.times.sec as libc::time_t,
+            tv_nsec: d.times.nsec as _,
+        },
+    ];
+    if unsafe { libc::futimens(std::os::unix::io::AsRawFd::as_raw_fd(&f), ts.as_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
     }
     Ok(())
 }

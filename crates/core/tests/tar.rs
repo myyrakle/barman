@@ -644,3 +644,55 @@ fn extract_restores_subsecond_mtime() {
     fs::remove_dir_all(&src).ok();
     fs::remove_dir_all(&dst).ok();
 }
+
+/// A directory entry recorded through a symlink must not let a later entry
+/// swap that symlink to point outside and get the outside dir chmod'ed when
+/// directory metadata is applied at the end.
+#[test]
+fn extract_dir_meta_not_redirected_by_symlink_swap() {
+    let base = tmpdir("swap");
+    let outside = base.join("outside");
+    fs::create_dir_all(outside.join("sub")).unwrap();
+    chmod(&outside.join("sub"), 0o700);
+    chmod(&outside, 0o700);
+    let out_link = outside.to_str().unwrap().as_bytes().to_vec();
+    let dir777 = |name: &[u8]| {
+        let mut m = raw_member(name, b'5', b"", b"");
+        let mut h = tar::Header::from_byte_slice(&m[..512]).clone();
+        h.set_mode(0o777);
+        h.set_cksum();
+        m[..512].copy_from_slice(h.as_bytes());
+        m
+    };
+
+    // direct: x -> real, "x/" dir entry, then x -> outside
+    let ar = archive(&[
+        raw_member(b"real/", b'5', b"", b""),
+        raw_member(b"x", b'2', b"real", b""),
+        dir777(b"x/"),
+        raw_member(b"x", b'2', &out_link, b""),
+    ]);
+    let _ = extract(&ar[..], &base.join("d1"));
+    assert_eq!(fs::metadata(&outside).unwrap().mode() & 0o7777, 0o700);
+
+    // parent component: alias -> real, "alias/sub/" dir entry, then alias -> outside
+    let ar = archive(&[
+        raw_member(b"real/", b'5', b"", b""),
+        raw_member(b"real/sub/", b'5', b"", b""),
+        raw_member(b"alias", b'2', b"real", b""),
+        dir777(b"alias/sub/"),
+        raw_member(b"alias", b'2', &out_link, b""),
+    ]);
+    let _ = extract(&ar[..], &base.join("d2"));
+    assert_eq!(
+        fs::metadata(outside.join("sub")).unwrap().mode() & 0o7777,
+        0o700
+    );
+    assert_eq!(fs::metadata(&outside).unwrap().mode() & 0o7777, 0o700);
+    // the mode landed on the real in-tree directory instead
+    assert_eq!(
+        fs::metadata(base.join("d2/real/sub")).unwrap().mode() & 0o7777,
+        0o777
+    );
+    fs::remove_dir_all(&base).ok();
+}
