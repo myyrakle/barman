@@ -1,0 +1,13 @@
+[package]
+name = "barman-cloud-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "barman-cloud"
+path = "src/main.rs"
+
+[dependencies]
+barman-cloud-core = { path = "../core" }
+clap = { version = "4", features = ["derive"] }

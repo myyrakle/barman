@@ -1,42 +1,6 @@
-# compiled python sources
-*.pyc
-*.pyo
-
-# python modules
-*.egg
-.eggs
-
-# editor backups
-*~
-\#*\#
-.*.swp
-*.bak
-
-# eclipse project files
-/.project
-/.pydevproject
-/.settings
-
-# PyCharm
-/.idea
-venv/*
-
-# tox testing
-.tox/
-.cache/
-
-# setuptools
-/MANIFEST
-/dist
-/build
-/barman.egg-info
-
-# OSX
+/target
+**/*.rs.bk
+tests/compat/oracle/venv/
 .DS_Store
-
-# Sphinx docs
-docs/_build/*
-docs/contributor_guide/modules
-
-# Allow the man directory
-!docs/_build/man/
+*~
+.*.swp

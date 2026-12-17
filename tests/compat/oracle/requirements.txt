@@ -1,0 +1,2 @@
+barman[cloud]==3.21.0
+boto3
