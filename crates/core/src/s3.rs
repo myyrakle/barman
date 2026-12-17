@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use tokio::io::AsyncRead;
 use tokio::sync::Semaphore;
-use tokio::task::JoinHandle;
+use tokio::task::JoinSet;
 
 /// S3 multipart limits (`cloud_providers/aws_s3.py`).
 pub const MIN_CHUNK_SIZE: usize = 5 << 20;
@@ -187,6 +187,11 @@ impl Store {
         &self.target.bucket
     }
 
+    /// Underlying SDK client (used by tests and low-level callers).
+    pub fn client(&self) -> &Client {
+        &self.client
+    }
+
     pub async fn put(&self, key: &str, bytes: Bytes, tags: Option<&[(String, String)]>) -> Result<()> {
         self.put_inner(key, bytes, tags, false).await
     }
@@ -342,7 +347,9 @@ impl Store {
             next_part: 1,
             total: 0,
             sem: Arc::new(Semaphore::new(self.jobs)),
-            tasks: Vec::new(),
+            tasks: JoinSet::new(),
+            done: Vec::new(),
+            closed: false,
             start_time: SystemTime::now(),
         })
     }
@@ -360,13 +367,44 @@ pub struct MultipartWriter {
     next_part: u32,
     total: u64,
     sem: Arc<Semaphore>,
-    tasks: Vec<JoinHandle<PartResult>>,
+    tasks: JoinSet<PartResult>,
+    /// Completed parts: (number, etag, start, end).
+    done: Vec<(u32, String, SystemTime, SystemTime)>,
+    /// True once finished or aborted; otherwise Drop aborts the upload.
+    closed: bool,
     start_time: SystemTime,
 }
 
 impl MultipartWriter {
     /// Buffers `buf`; every time exactly `part_size` bytes are available a part is uploaded.
+    /// On error the upload is aborted and the writer must not be used further.
     pub async fn write(&mut self, buf: &[u8]) -> Result<()> {
+        if self.closed {
+            return Err(CloudError::Other("multipart writer is closed".into()));
+        }
+        match self.write_inner(buf).await {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                self.abort_inner().await;
+                Err(e)
+            }
+        }
+    }
+
+    pub fn upload_id(&self) -> &str {
+        &self.upload_id
+    }
+
+    /// Collects finished part tasks without waiting; returns the first failure.
+    fn reap(&mut self) -> Result<()> {
+        while let Some(r) = self.tasks.try_join_next() {
+            let r = r.map_err(|e| CloudError::Other(format!("upload task failed: {e}")))??;
+            self.done.push(r);
+        }
+        Ok(())
+    }
+
+    async fn write_inner(&mut self, buf: &[u8]) -> Result<()> {
         self.total += buf.len() as u64;
         if self.total > MAX_ARCHIVE_SIZE {
             return Err(CloudError::Other(format!("object exceeds the maximum size of {MAX_ARCHIVE_SIZE} bytes")));
@@ -383,12 +421,15 @@ impl MultipartWriter {
         if self.next_part as usize > MAX_CHUNKS_PER_FILE {
             return Err(CloudError::Other(format!("more than {MAX_CHUNKS_PER_FILE} parts; increase the part size")));
         }
+        // Surface failures of earlier parts before accepting more data.
+        self.reap()?;
         // Bounds in-flight memory to `jobs` parts.
         let permit = self.sem.clone().acquire_owned().await.map_err(|e| CloudError::Other(e.to_string()))?;
+        self.reap()?;
         let n = self.next_part;
         self.next_part += 1;
         let (client, bucket, key, uid) = (self.client.clone(), self.bucket.clone(), self.key.clone(), self.upload_id.clone());
-        self.tasks.push(tokio::spawn(async move {
+        self.tasks.spawn(async move {
             let _permit = permit;
             let start = SystemTime::now();
             let r = client
@@ -403,7 +444,7 @@ impl MultipartWriter {
                 .map_err(|e| classify(&format!("upload part {n} of {key}"), e))?;
             let etag = r.e_tag().ok_or_else(|| CloudError::Other("no etag returned".into()))?.to_string();
             Ok((n, etag, start, SystemTime::now()))
-        }));
+        });
         Ok(())
     }
 
@@ -423,10 +464,13 @@ impl MultipartWriter {
             let rest = self.buf.split().freeze();
             self.spawn_part(rest).await?;
         }
+        while let Some(r) = self.tasks.join_next().await {
+            let r = r.map_err(|e| CloudError::Other(format!("upload task failed: {e}")))??;
+            self.done.push(r);
+        }
         let mut parts = BTreeMap::new();
         let mut completed = Vec::new();
-        for t in std::mem::take(&mut self.tasks) {
-            let (n, etag, s, e) = t.await.map_err(|e| CloudError::Other(format!("upload task failed: {e}")))??;
+        for (n, etag, s, e) in std::mem::take(&mut self.done) {
             parts.insert(n, (s, e));
             completed.push((n, etag));
         }
@@ -458,6 +502,7 @@ impl MultipartWriter {
             .send()
             .await
             .map_err(|e| classify(&format!("complete multipart {}", self.key), e))?;
+        self.closed = true;
         Ok(UploadStats {
             start_time: self.start_time,
             end_time: SystemTime::now(),
@@ -495,10 +540,9 @@ impl MultipartWriter {
     }
 
     async fn abort_inner(&mut self) {
-        for t in std::mem::take(&mut self.tasks) {
-            t.abort();
-            let _ = t.await;
-        }
+        self.closed = true;
+        self.tasks.abort_all();
+        while self.tasks.join_next().await.is_some() {}
         let _ = self
             .client
             .abort_multipart_upload()
@@ -512,5 +556,22 @@ impl MultipartWriter {
     /// Aborts the upload, discarding all uploaded parts.
     pub async fn abort(mut self) {
         self.abort_inner().await;
+    }
+}
+
+impl Drop for MultipartWriter {
+    fn drop(&mut self) {
+        if self.closed {
+            return;
+        }
+        // Part tasks are aborted when `tasks` (a JoinSet) is dropped; the
+        // server-side upload is aborted from a detached task.
+        if let Ok(h) = tokio::runtime::Handle::try_current() {
+            let (c, b, k, u) = (self.client.clone(), self.bucket.clone(), self.key.clone(), self.upload_id.clone());
+            self.tasks.abort_all();
+            h.spawn(async move {
+                let _ = c.abort_multipart_upload().bucket(b).key(k).upload_id(u).send().await;
+            });
+        }
     }
 }
