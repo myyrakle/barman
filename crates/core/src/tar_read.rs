@@ -284,7 +284,6 @@ pub fn extract<R: Read>(r: R, dst: &Path) -> io::Result<()> {
                     std::os::unix::fs::fchown(&f, Some(o.uid), Some(o.gid)).map_err(ctx)?;
                 }
                 f.set_permissions(fs::Permissions::from_mode(mode)).map_err(ctx)?;
-                f.sync_all().ok();
                 drop(f);
                 set_times(&target, &times).map_err(ctx)?;
             }
@@ -339,6 +338,30 @@ pub fn extract<R: Read>(r: R, dst: &Path) -> io::Result<()> {
             continue;
         }
         apply_dir_meta(d).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", d.path.display())))?;
+    }
+    sync_filesystem(&root).map_err(|e| io::Error::new(e.kind(), format!("{}: sync failed: {e}", root.display())))
+}
+
+/// Flushes everything written below `root` to stable storage, once, after
+/// the whole archive is extracted (the original's `tarfile` does not sync at
+/// all). Linux `syncfs(2)` covers file data, inodes and directory entries of
+/// the filesystem, which the former per-file `fsync` did not (no parent
+/// directory sync), and since Linux 5.8 it reports writeback errors, so a
+/// failed write fails the restore. Elsewhere (macOS: development only)
+/// `sync(2)`, which reports nothing.
+fn sync_filesystem(root: &Path) -> io::Result<()> {
+    let dir = File::open(root)?;
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        if unsafe { libc::syncfs(dir.as_raw_fd()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        drop(dir);
+        unsafe { libc::sync() };
     }
     Ok(())
 }
