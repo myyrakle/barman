@@ -1,5 +1,6 @@
 //! barman-cloud core library.
 
+pub mod argcheck;
 pub mod backup;
 pub mod backup_info;
 pub mod catalog;

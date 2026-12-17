@@ -3,42 +3,13 @@
 
 use std::ffi::OsString;
 
+use barman_cloud_core::argcheck::{check_int, check_non_negative};
 use barman_cloud_core::delete::{self, Fail, Options, Request, S3Backend};
 use clap::{Arg, ArgAction, ArgGroup};
 
 use super::{catalog_command, parse, run_with_store, Abort};
 
 const NAME: &str = "barman-cloud-backup-delete";
-
-/// Python `int(value)` for the accepted subset: optional sign, ASCII digits
-/// with single underscores between them, surrounding whitespace. Saturates.
-fn py_int(value: &str) -> Option<i128> {
-    let t = value.trim();
-    let (neg, digits) = match t.strip_prefix('-') {
-        Some(d) => (true, d),
-        None => (false, t.strip_prefix('+').unwrap_or(t)),
-    };
-    if digits.is_empty() || digits.starts_with('_') || digits.ends_with('_') || digits.contains("__") {
-        return None;
-    }
-    let mut v: i128 = 0;
-    for c in digits.chars().filter(|c| *c != '_') {
-        v = v.saturating_mul(10).saturating_add(i128::from(c.to_digit(10).filter(|_| c.is_ascii_digit())? as u8));
-    }
-    Some(if neg { -v } else { v })
-}
-
-/// `utils.check_non_negative`
-fn check_non_negative(value: &str) -> Result<i128, String> {
-    match py_int(value) {
-        Some(v) if v >= 0 => Ok(v),
-        _ => Err(format!("'{value}' is not a valid non negative integer")),
-    }
-}
-
-fn check_int(value: &str) -> Result<i128, String> {
-    py_int(value).ok_or_else(|| format!("invalid int value: '{value}'"))
-}
 
 /// barman-cloud-backup-delete.
 pub fn run(args: Vec<OsString>) -> i32 {
@@ -88,7 +59,7 @@ pub fn run(args: Vec<OsString>) -> i32 {
     };
     let opts = Options {
         request,
-        minimum_redundancy: m.get_one::<i128>("minimum_redundancy").map_or(0, |v| *v as u128),
+        minimum_redundancy: m.get_one::<i64>("minimum_redundancy").map_or(0, |v| *v as u128),
         dry_run: m.get_flag("dry_run"),
         check_object_lock: m.get_flag("check_object_lock"),
     };
@@ -101,21 +72,4 @@ pub fn run(args: Vec<OsString>) -> i32 {
             Fail::Exit(c) => Abort::Exit(c),
         })
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ints_like_python() {
-        assert_eq!(py_int(" 5 "), Some(5));
-        assert_eq!(py_int("+1_000"), Some(1000));
-        assert_eq!(py_int("-3"), Some(-3));
-        assert_eq!(py_int("1__0"), None);
-        assert_eq!(py_int("1.0"), None);
-        assert_eq!(py_int(""), None);
-        assert!(check_non_negative("-1").is_err());
-        assert_eq!(check_non_negative("0"), Ok(0));
-    }
 }

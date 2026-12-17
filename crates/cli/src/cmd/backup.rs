@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 
+use barman_cloud_core::argcheck::{check_non_negative, check_positive, py_int};
 use barman_cloud_core::backup::{run_backup, BackupConfig};
 use barman_cloud_core::catalog::is_backup_id;
 use barman_cloud_core::cloud_args::{add_cloud_args, parse_args_or_exit, parse_cloud_args};
@@ -21,44 +22,6 @@ const WHAT: &str = "Barman cloud backup";
 /// `utils.RESERVED_BACKUP_IDS`.
 const RESERVED_BACKUP_IDS: &[&str] =
     &["latest", "last", "oldest", "first", "last-failed", "latest-full", "last-full", "auto"];
-
-/// Python `int(str)` for the option checkers (whitespace, sign, underscores).
-fn py_int(v: &str) -> Option<i64> {
-    let s = v.trim();
-    let (neg, d) = match s.as_bytes().first() {
-        Some(b'-') => (true, &s[1..]),
-        Some(b'+') => (false, &s[1..]),
-        _ => (false, s),
-    };
-    if d.is_empty()
-        || d.starts_with('_')
-        || d.ends_with('_')
-        || d.contains("__")
-        || !d.chars().all(|c| c.is_ascii_digit() || c == '_')
-    {
-        return None;
-    }
-    let n: i64 = d.replace('_', "").parse().ok()?;
-    Some(if neg { -n } else { n })
-}
-
-/// `utils.check_positive`.
-pub(crate) fn check_positive(v: &str) -> Result<i64, String> {
-    let n = py_int(v).ok_or_else(|| format!("'{v}' is not a valid input"))?;
-    if n < 1 {
-        return Err(format!("'{v}' is not a valid positive integer"));
-    }
-    Ok(n)
-}
-
-/// `utils.check_non_negative`.
-fn check_non_negative(v: &str) -> Result<i64, String> {
-    let n = py_int(v).ok_or_else(|| format!("'{v}' is not a valid non negative integer"))?;
-    if n < 0 {
-        return Err(format!("'{v}' is not a valid non negative integer"));
-    }
-    Ok(n)
-}
 
 /// `utils.check_size`: `100GB` = 100 * 1024^3 (`iB` suffix: base 1000).
 fn check_size(v: &str) -> Result<u64, String> {
@@ -91,11 +54,11 @@ fn check_size(v: &str) -> Result<u64, String> {
             Some(n) => n,
             None => {
                 let num: String = c[..c.len() - idx + 1].iter().collect();
-                py_int(&num).ok_or_else(err)? as i128
+                py_int(&num).ok_or_else(err)?
             }
         }
     } else {
-        py_int(&value).ok_or_else(err)? as i128
+        py_int(&value).ok_or_else(err)?
     };
     if n < 1 || n > u64::MAX as i128 {
         return Err(err());
@@ -400,11 +363,6 @@ mod tests {
 
     #[test]
     fn option_checkers() {
-        assert_eq!(check_positive("2"), Ok(2));
-        assert!(check_positive("0").is_err());
-        assert!(check_positive("x").is_err());
-        assert_eq!(check_non_negative("0"), Ok(0));
-        assert!(check_non_negative("-1").is_err());
         assert!(check_backup_name("20261217T000000").is_err());
         assert!(check_backup_name("latest").is_err());
         assert!(check_backup_name("").is_err());

@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 
+use barman_cloud_core::argcheck::check_positive;
 use barman_cloud_core::catalog::Catalog;
 use barman_cloud_core::exit::ExitCode;
 use barman_cloud_core::log;
@@ -13,15 +14,6 @@ use super::{catalog_command, parse};
 
 const NAME: &str = "barman-cloud-check-wal-archive";
 const WHAT: &str = "Barman cloud WAL archive check";
-
-/// `utils.check_positive`.
-fn check_positive(v: &str) -> Result<i64, String> {
-    let n: i64 = v.trim().parse().map_err(|_| format!("'{v}' is not a valid input"))?;
-    if n < 1 {
-        return Err(format!("'{v}' is not a valid positive integer"));
-    }
-    Ok(n)
-}
 
 enum Fail {
     Exit(i32),
@@ -89,18 +81,5 @@ pub fn run(args: Vec<OsString>) -> i32 {
             log::error(&format!("{WHAT} exception: {msg}"));
             ExitCode::General.code()
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::check_positive;
-
-    #[test]
-    fn positive() {
-        assert_eq!(check_positive("3"), Ok(3));
-        assert!(check_positive("0").is_err());
-        assert!(check_positive("-1").is_err());
-        assert!(check_positive("x").is_err());
     }
 }

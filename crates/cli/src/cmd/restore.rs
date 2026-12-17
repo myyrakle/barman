@@ -22,7 +22,7 @@ fn check_tli(v: &str) -> Result<String, String> {
     if v == "current" || v == "latest" {
         return Ok(v.to_string());
     }
-    super::backup::check_positive(v).map(|n| n.to_string())
+    barman_cloud_core::argcheck::check_positive(v).map(|n| n.to_string())
 }
 
 fn catalog_err(e: CatalogError) -> Abort {
