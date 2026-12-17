@@ -15,7 +15,7 @@ oracle-venv:
 # Real-backup integration harness (crates/cli/tests/backup_it.rs).
 IT_RUST_IMAGE ?= rust:1-bookworm
 
-.PHONY: it-image it-bin
+.PHONY: it-image it-bin test-it
 
 # PostgreSQL 17 + original barman oracle image used by the compose `postgres` service.
 it-image:
@@ -34,3 +34,8 @@ it-bin:
 .PHONY: bench-gzip
 bench-gzip:
 	BENCH_GZIP_FILE=$(BENCH_GZIP_FILE) cargo test --release -p barman-cloud-core --test bench_gzip -- --ignored --nocapture
+
+# Everything: compose stack (MinIO + PostgreSQL harness image), oracle venv,
+# Linux binary for the harness, then the whole workspace with BARMAN_RS_IT=1.
+test-it: it-image compat-up oracle-venv it-bin
+	. ./$(COMPAT_DIR)/env.sh && cargo test --workspace --locked
