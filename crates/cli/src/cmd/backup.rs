@@ -37,7 +37,7 @@ fn py_int(v: &str) -> Option<i64> {
 }
 
 /// `utils.check_positive`.
-fn check_positive(v: &str) -> Result<i64, String> {
+pub(crate) fn check_positive(v: &str) -> Result<i64, String> {
     let n = py_int(v).ok_or_else(|| format!("'{v}' is not a valid input"))?;
     if n < 1 {
         return Err(format!("'{v}' is not a valid positive integer"));

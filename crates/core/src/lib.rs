@@ -13,6 +13,7 @@ pub mod compression;
 pub mod exclude;
 pub mod exit;
 pub mod pyliteral;
+pub mod restore;
 pub mod s3;
 pub mod tar_read;
 pub mod tar_write;
