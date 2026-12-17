@@ -71,7 +71,7 @@ struct Meta {
 }
 
 /// See [`TarStream::set_test_hook`].
-pub type TestHook = Box<dyn FnMut(&Path)>;
+pub type TestHook = Box<dyn FnMut(&Path) + Send>;
 
 /// Child names of a directory: `(dirs, nondirs)`.
 type Listing = (Vec<Vec<u8>>, Vec<Vec<u8>>);
@@ -146,6 +146,23 @@ impl<W: Write> TarStream<W> {
         exclude: &[String],
         include: Option<&[String]>,
     ) -> io::Result<u64> {
+        self.add_dir_tree_with(src, arc_prefix, exclude, include, &mut |_| Ok(()))
+    }
+
+    /// [`add_dir_tree`](Self::add_dir_tree) calling `before_add` right before
+    /// each entry (directory or file) is added, after the include/exclude
+    /// decision — where the original calls `CloudUploadController._get_tar`.
+    /// The hook may call [`replace_writer`](Self::replace_writer) to roll over
+    /// to the next archive. The returned byte count covers only the current
+    /// writer when the hook replaced it.
+    pub fn add_dir_tree_with(
+        &mut self,
+        src: &Path,
+        arc_prefix: &str,
+        exclude: &[String],
+        include: Option<&[String]>,
+        before_add: &mut dyn FnMut(&mut Self) -> io::Result<()>,
+    ) -> io::Result<u64> {
         let start = self.bytes_written();
         let mut stack: Vec<(PathBuf, Vec<u8>)> = vec![(src.to_path_buf(), b".".to_vec())];
         while let Some((dir, rel)) = stack.pop() {
@@ -187,6 +204,7 @@ impl<W: Write> TarStream<W> {
                 continue;
             }
             let dir_arc = join_arc(arc_prefix, &rel);
+            before_add(self)?;
             if !self.add_path(&dir, &dir_arc, None, true)? {
                 push_dirs(&mut stack, &dirs);
                 continue;
@@ -198,11 +216,12 @@ impl<W: Write> TarStream<W> {
                     continue;
                 }
                 let p = dir.join(std::ffi::OsStr::from_bytes(f));
+                before_add(self)?;
                 self.add_path(&p, &join_arc(arc_prefix, &item_rel), None, true)?;
             }
             push_dirs(&mut stack, &dirs);
         }
-        Ok(self.bytes_written() - start)
+        Ok(self.bytes_written().saturating_sub(start))
     }
 
     /// `CloudUploadController.add_file`: add one filesystem entry under
@@ -257,14 +276,34 @@ impl<W: Write> TarStream<W> {
     /// the writer. The writer itself is NOT finished (e.g. call
     /// `CompressWriter::finish` on the result).
     pub fn finish(mut self) -> io::Result<W> {
+        self.write_eof()?;
+        Ok(self.w.inner)
+    }
+
+    /// Returns the writer WITHOUT terminating the archive (for abandoning a
+    /// failed backup: the result is not a valid tar).
+    pub fn into_writer(self) -> W {
+        self.w.inner
+    }
+
+    /// Terminates the current archive like [`finish`](Self::finish) and
+    /// continues writing a new, independent archive to `next` (the original
+    /// rolls over to `<name>_0001.tar...` this way: every part is a complete
+    /// tar). Returns the previous writer, which the caller must finish.
+    pub fn replace_writer(&mut self, next: W) -> io::Result<W> {
+        self.write_eof()?;
+        let prev = std::mem::replace(&mut self.w, Counting { inner: next, n: 0 });
+        Ok(prev.inner)
+    }
+
+    fn write_eof(&mut self) -> io::Result<()> {
         self.w.write_all(&[0u8; 2 * BLOCK])?;
         let rem = self.w.n % RECORD;
         if rem != 0 {
             let pad = vec![0u8; (RECORD - rem) as usize];
             self.w.write_all(&pad)?;
         }
-        self.w.inner.flush()?;
-        Ok(self.w.inner)
+        self.w.inner.flush()
     }
 
     /// `TarFile.add(src, arcname, recursive=False)`. Returns `Ok(false)` when

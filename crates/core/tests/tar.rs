@@ -696,3 +696,44 @@ fn extract_dir_meta_not_redirected_by_symlink_swap() {
     );
     fs::remove_dir_all(&base).ok();
 }
+
+/// Rolling over to a new archive from the walk hook: every part is a complete
+/// tar of its own and together they hold exactly the entries of one walk.
+#[test]
+fn tar_rotation_from_walk_hook() {
+    let d = tmpdir("rotate");
+    for i in 0..5 {
+        put(&d, &format!("f{i}"), &vec![i as u8; 3000]);
+        put(&d, &format!("sub{i}/g"), b"g");
+    }
+    let mut whole = TarStream::new(Vec::new());
+    whole.add_dir_tree(&d, "", &[], None).unwrap();
+    let whole = rows(&whole.finish().unwrap());
+
+    let mut parts: Vec<Vec<u8>> = Vec::new();
+    let mut calls = 0;
+    let mut t = TarStream::new(Vec::new());
+    t.add_dir_tree_with(&d, "", &[], None, &mut |t: &mut TarStream<Vec<u8>>| {
+        calls += 1;
+        // the original checks the size before each add; roll over when the
+        // current archive is past 4 KiB
+        if t.bytes_written() > 4096 {
+            parts.push(t.replace_writer(Vec::new())?);
+        }
+        Ok(())
+    })
+    .unwrap();
+    parts.push(t.finish().unwrap());
+
+    assert_eq!(calls, whole.len());
+    assert!(parts.len() > 2, "expected several parts, got {}", parts.len());
+    let mut all = Vec::new();
+    for p in &parts {
+        assert_eq!(p.len() % 10240, 0, "each part is padded like tarfile");
+        let r = rows(p);
+        assert!(!r.is_empty());
+        all.extend(r);
+    }
+    assert_eq!(all, whole);
+    fs::remove_dir_all(&d).ok();
+}

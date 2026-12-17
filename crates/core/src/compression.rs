@@ -149,6 +149,14 @@ impl<W: Write> CompressWriter<W> {
     }
 }
 
+impl<W: Write> CompressWriter<W> {
+    /// Drops the stream without terminating it (for abandoning a failed
+    /// backup; no warning). gzip may still try to write its trailer.
+    pub fn abandon(mut self) {
+        self.inner.take();
+    }
+}
+
 impl<W: Write> Write for CompressWriter<W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match self.inner.as_mut().expect("finished") {

@@ -8,9 +8,9 @@ use barman_cloud_core::exit::ExitCode;
 use barman_cloud_core::log;
 use barman_cloud_core::wal::archive_wal;
 use barman_cloud_core::xlog::{is_any_xlog_file, is_history_file};
-use clap::{Arg, ArgAction, ArgGroup, ArgMatches};
+use clap::{Arg, ArgAction, ArgGroup};
 
-use super::{catalog_command, parse, run_with_store, Abort};
+use super::{appended_tags, catalog_command, parse, run_with_store, Abort};
 
 const NAME: &str = "barman-cloud-wal-archive";
 
@@ -22,36 +22,6 @@ const COMPRESSIONS: &[(&str, Option<char>, &str)] = &[
     ("zstd", None, "zstd-compress the WAL while uploading to the cloud"),
     ("lz4", None, "lz4-compress the WAL while uploading to the cloud (not supported)"),
 ];
-
-/// `utils.check_tag`: `key,value` split on the first comma, AWS constraints.
-fn check_tag(value: &str) -> Result<(String, String), String> {
-    let (k, v) = value.split_once(',').ok_or("Invalid tag format. Expected 'key,value'.")?;
-    let (k, v) = (k.trim(), v.trim());
-    let ok = |s: &str| s.chars().all(|c| c.is_ascii_alphanumeric() || c.is_whitespace() || "_.:/=+-@".contains(c));
-    let klen = k.chars().count();
-    if !(1..=128).contains(&klen) {
-        return Err("Tag key must be between 1 and 128 characters.".into());
-    }
-    if k.to_lowercase().starts_with("aws:") {
-        return Err("Tag key cannot start with the reserved prefix 'aws:'.".into());
-    }
-    if !ok(k) {
-        return Err("Tag key contains invalid characters. Allowed are letters, numbers, spaces, and _.:/=+-@".into());
-    }
-    if v.chars().count() > 256 {
-        return Err("Tag value must be 256 characters or less.".into());
-    }
-    if !ok(v) {
-        return Err("Tag value contains invalid characters. Allowed are letters, numbers, spaces, and _.:/=+-@".into());
-    }
-    Ok((k.to_string(), v.to_string()))
-}
-
-fn appended_tags(m: &ArgMatches, id: &str) -> Result<Vec<(String, String)>, String> {
-    m.get_many::<String>(id)
-        .map(|vals| vals.filter(|v| !v.is_empty()).map(|v| check_tag(v).map_err(|e| format!("argument --{}: {e}", id.replace('_', "-")))).collect())
-        .unwrap_or(Ok(vec![]))
-}
 
 /// `__is_hook_script`: `Ok(true)` when run as a pre archive hook script.
 fn is_hook_script() -> Result<bool, String> {
@@ -170,20 +140,4 @@ pub fn run(args: Vec<OsString>) -> i32 {
         log::debug(&format!("Uploaded {wal_path} to {key}"));
         Ok(())
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::check_tag;
-
-    #[test]
-    fn tags() {
-        assert_eq!(check_tag(" k , v w ").unwrap(), ("k".into(), "v w".into()));
-        assert!(check_tag("novalue").is_err());
-        assert!(check_tag(",v").is_err());
-        assert!(check_tag("AWS:x,v").is_err());
-        assert!(check_tag("k,v!").is_err());
-        assert!(check_tag("k,v,w").is_err(), "comma is not an allowed value char");
-        assert_eq!(check_tag("k,").unwrap(), ("k".into(), "".into()));
-    }
 }

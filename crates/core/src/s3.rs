@@ -497,6 +497,13 @@ impl MultipartWriter {
 
     /// Uploads the remainder, verifies part sizes via ListParts and completes the upload.
     pub async fn finish(mut self) -> Result<UploadStats> {
+        self.finish_ref().await
+    }
+
+    /// [`finish`](Self::finish) through a reference, so the caller still owns
+    /// the writer (and can [`abort`](Self::abort) it) if this future is
+    /// dropped before completion.
+    pub async fn finish_ref(&mut self) -> Result<UploadStats> {
         match self.finish_inner().await {
             Ok(s) => Ok(s),
             Err(e) => {

@@ -13,7 +13,7 @@ use barman_cloud_core::cloud_args::{add_cloud_args, parse_args_or_exit, parse_cl
 use barman_cloud_core::exit::ExitCode;
 use barman_cloud_core::log;
 use barman_cloud_core::s3::{CloudError, S3Target, Store};
-use clap::{Arg, Command};
+use clap::{Arg, ArgMatches, Command};
 
 /// How a command body ends early.
 pub(crate) enum Abort {
@@ -27,6 +27,36 @@ impl<E: std::fmt::Display> From<E> for Abort {
     fn from(e: E) -> Self {
         Abort::General(e.to_string())
     }
+}
+
+/// `utils.check_tag`: `key,value` split on the first comma, AWS constraints.
+pub(crate) fn check_tag(value: &str) -> Result<(String, String), String> {
+    let (k, v) = value.split_once(',').ok_or("Invalid tag format. Expected 'key,value'.")?;
+    let (k, v) = (k.trim(), v.trim());
+    let ok = |s: &str| s.chars().all(|c| c.is_ascii_alphanumeric() || c.is_whitespace() || "_.:/=+-@".contains(c));
+    let klen = k.chars().count();
+    if !(1..=128).contains(&klen) {
+        return Err("Tag key must be between 1 and 128 characters.".into());
+    }
+    if k.to_lowercase().starts_with("aws:") {
+        return Err("Tag key cannot start with the reserved prefix 'aws:'.".into());
+    }
+    if !ok(k) {
+        return Err("Tag key contains invalid characters. Allowed are letters, numbers, spaces, and _.:/=+-@".into());
+    }
+    if v.chars().count() > 256 {
+        return Err("Tag value must be 256 characters or less.".into());
+    }
+    if !ok(v) {
+        return Err("Tag value contains invalid characters. Allowed are letters, numbers, spaces, and _.:/=+-@".into());
+    }
+    Ok((k.to_string(), v.to_string()))
+}
+
+pub(crate) fn appended_tags(m: &ArgMatches, id: &str) -> Result<Vec<(String, String)>, String> {
+    m.get_many::<String>(id)
+        .map(|vals| vals.filter(|v| !v.is_empty()).map(|v| check_tag(v).map_err(|e| format!("argument --{}: {e}", id.replace('_', "-")))).collect())
+        .unwrap_or(Ok(vec![]))
 }
 
 /// Command line shared by the read-only catalog commands.
@@ -108,4 +138,20 @@ pub(crate) fn print_out(s: &str) {
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(s.as_bytes());
     let _ = out.flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_tag;
+
+    #[test]
+    fn tags() {
+        assert_eq!(check_tag(" k , v w ").unwrap(), ("k".into(), "v w".into()));
+        assert!(check_tag("novalue").is_err());
+        assert!(check_tag(",v").is_err());
+        assert!(check_tag("AWS:x,v").is_err());
+        assert!(check_tag("k,v!").is_err());
+        assert!(check_tag("k,v,w").is_err(), "comma is not an allowed value char");
+        assert_eq!(check_tag("k,").unwrap(), ("k".into(), "".into()));
+    }
 }

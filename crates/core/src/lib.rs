@@ -1,9 +1,11 @@
 //! barman-cloud core library.
 #![allow(dead_code)]
 
+pub mod backup;
 pub mod backup_info;
 pub mod catalog;
 pub mod log;
+pub mod pg;
 pub mod pyjson;
 pub mod render;
 pub mod cloud_args;
@@ -14,5 +16,6 @@ pub mod pyliteral;
 pub mod s3;
 pub mod tar_read;
 pub mod tar_write;
+pub mod upload;
 pub mod wal;
 pub mod xlog;
