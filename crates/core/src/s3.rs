@@ -365,6 +365,70 @@ impl Store {
         Ok(())
     }
 
+    /// One `DeleteObjects` request (quiet mode). `Ok` holds the per-object
+    /// failures `(key, code, message)`; `Err` is a failed request.
+    pub async fn delete_batch(&self, keys: &[String]) -> Result<Vec<(String, String, String)>> {
+        if keys.len() > MAX_DELETE_BATCH_SIZE {
+            return Err(CloudError::Other("Max batch size exceeded".into()));
+        }
+        if keys.is_empty() {
+            return Ok(vec![]);
+        }
+        let objs = keys
+            .iter()
+            .map(|k| ObjectIdentifier::builder().key(k).build().map_err(|e| CloudError::Other(e.to_string())))
+            .collect::<Result<Vec<_>>>()?;
+        let del = Delete::builder()
+            .set_objects(Some(objs))
+            .quiet(true)
+            .build()
+            .map_err(|e| CloudError::Other(e.to_string()))?;
+        let r = self
+            .client
+            .delete_objects()
+            .bucket(self.bucket())
+            .delete(del)
+            .send()
+            .await
+            .map_err(|e| classify("DeleteObjects", e))?;
+        Ok(r.errors()
+            .iter()
+            .map(|e| {
+                (
+                    e.key().unwrap_or("").to_string(),
+                    e.code().unwrap_or("").to_string(),
+                    e.message().unwrap_or("").to_string(),
+                )
+            })
+            .collect())
+    }
+
+    /// `_check_object_lock`: `Some(reason)` when the object has an active
+    /// retention or a legal hold (`HeadObject`).
+    pub async fn object_lock(&self, key: &str) -> Result<Option<String>> {
+        use aws_sdk_s3::types::ObjectLockLegalHoldStatus;
+        let r = self
+            .client
+            .head_object()
+            .bucket(self.bucket())
+            .key(key)
+            .send()
+            .await
+            .map_err(|e| classify(&format!("HeadObject {key}"), e))?;
+        if let Some(until) = r.object_lock_retain_until_date() {
+            let until_t = SystemTime::try_from(*until).unwrap_or(SystemTime::UNIX_EPOCH);
+            if until_t > SystemTime::now() {
+                return Ok(Some(format!("Object is locked and can't be deleted until {until}")));
+            }
+        }
+        if r.object_lock_legal_hold_status() == Some(&ObjectLockLegalHoldStatus::On) {
+            return Ok(Some(
+                "Object has a legal hold and can't be deleted until the legal hold is removed".into(),
+            ));
+        }
+        Ok(None)
+    }
+
     /// Starts a multipart upload whose parts (except the last) are exactly `part_size` bytes.
     pub async fn multipart(&self, key: &str, part_size: usize, tags: &[(String, String)]) -> Result<MultipartWriter> {
         if part_size < MIN_CHUNK_SIZE {

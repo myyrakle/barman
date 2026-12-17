@@ -4,6 +4,7 @@
 pub mod backup;
 pub mod backup_info;
 pub mod catalog;
+pub mod delete;
 pub mod log;
 pub mod pg;
 pub mod pyjson;
@@ -14,6 +15,7 @@ pub mod exclude;
 pub mod exit;
 pub mod pyliteral;
 pub mod restore;
+pub mod retention;
 pub mod s3;
 pub mod tar_read;
 pub mod tar_write;

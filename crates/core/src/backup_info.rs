@@ -844,7 +844,7 @@ fn py_to_json(v: &PyValue) -> Value {
 // ------------------------------------------------------------- strings
 
 /// Python `str.isspace()` for one character.
-fn py_isspace(c: char) -> bool {
+pub(crate) fn py_isspace(c: char) -> bool {
     c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
 }
 

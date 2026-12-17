@@ -203,161 +203,35 @@ impl Catalog {
         }
         let server = self.server.clone();
         let backups = self.backups().await?;
-        if !backups.is_empty() {
-            let found = match id_or_name {
-                "last" | "latest" => backups
-                    .iter()
-                    .rev()
-                    .find(|(_, b)| b.status() != Some(STATUS_STARTED))
-                    .map(|(id, _)| id.clone()),
-                "first" | "oldest" => backups
-                    .iter()
-                    .find(|(_, b)| b.status() != Some(STATUS_STARTED))
-                    .map(|(id, _)| id.clone()),
-                "last-failed" => backups
-                    .iter()
-                    .rev()
-                    .find(|(_, b)| b.status() == Some(STATUS_FAILED))
-                    .map(|(id, _)| id.clone()),
-                _ => None,
-            };
-            if let Some(id) = found {
-                return Ok(id);
-            }
-        }
-        let matching: Vec<&str> = backups
-            .values()
-            .filter(|b| b.backup_name() == Some(id_or_name))
-            .map(|b| b.backup_id())
-            .collect();
-        match matching.as_slice() {
-            [] => Err(CatalogError::Other(format!("Unknown backup '{id_or_name}' for server '{server}'"))),
-            [one] => Ok(one.to_string()),
-            many => Err(CatalogError::Other(format!(
-                "Multiple backups found matching name '{id_or_name}' (try using backup ID instead): {}",
-                many.join(" ")
-            ))),
-        }
+        resolve_in(backups, &server, id_or_name)
     }
 
     /// `get_backup_files`. With `allow_missing == false` a missing main file
     /// (and no snapshots) logs an error and returns [`CatalogError::MissingFiles`].
     pub async fn backup_files(&self, info: &BackupInfo, allow_missing: bool) -> Result<BackupFiles> {
         let source_dir = self.backup_prefix(info.backup_id());
-        struct Slot {
-            name: String,
-            base: String,
-            keys: Vec<BackupKey>,
-            main_found: bool,
-        }
-        let mut slots = vec![Slot {
-            name: "data".into(),
-            base: join(&[&source_dir, "data"]),
-            keys: vec![],
-            main_found: false,
-        }];
-        let tablespaces = info.tablespaces().map_err(|e| CatalogError::Other(e.to_string()))?;
-        for t in tablespaces.into_iter().flatten() {
-            slots.push(Slot {
-                name: t.oid.to_string(),
-                base: join(&[&source_dir, &t.oid.to_string()]),
-                keys: vec![],
-                main_found: false,
-            });
-        }
-
         let entries = self.store.list(&format!("{source_dir}/"), Some("/")).await?;
-        for e in &entries {
-            let item = e.key.as_str();
-            for slot in slots.iter_mut() {
-                if !item.starts_with(&slot.base) {
-                    continue;
-                }
-                // Automatically detect additional files
-                let suffix = &item[slot.base.len()..];
-                // Avoid to match items that are prefix of other items
-                if !suffix.starts_with(['.', '_']) {
-                    log::debug(&format!("Skipping spurious prefix match: {}|{suffix}", slot.base));
-                    continue;
-                }
-                // A suffix starting with `_` is an additional part, otherwise it is the main file.
-                let is_part = suffix.starts_with('_');
-                let ext = if is_part {
-                    suffix.split_once('.').map_or(suffix, |(_, e)| e)
-                } else {
-                    &suffix[1..]
-                };
-                let compression = match ext {
-                    "tar" => Ok(Compression::None),
-                    "tar.gz" => Ok(Compression::Gzip),
-                    "tar.zst" => Ok(Compression::Zstd),
-                    "tar.bz2" => Err(CompressionError::Unsupported("bzip2".into())),
-                    "tar.snappy" => Err(CompressionError::Unsupported("snappy".into())),
-                    "tar.lz4" => Err(CompressionError::Unsupported("lz4".into())),
-                    _ => {
-                        log::warning(&format!("Skipping unknown extension: {ext}"));
-                        continue;
-                    }
-                };
-                let entry = BackupKey { key: item.to_string(), compression };
-                if is_part {
-                    slot.keys.push(entry);
-                } else if slot.main_found {
-                    // the original overwrites `info.path`: the last main file wins
-                    slot.keys[0] = entry;
-                } else {
-                    slot.keys.insert(0, entry);
-                    slot.main_found = true;
-                }
-                log::info(&format!(
-                    "Found file from backup '{}' of server '{}': {item}",
-                    info.backup_id(),
-                    self.server
-                ));
-                break;
-            }
-        }
-
-        let no_snapshots = info.raw("snapshots_info").is_none();
-        for slot in &slots {
-            if !slot.main_found && no_snapshots {
-                let msg = format!("Missing file {}.* for server {}", slot.base, self.server);
-                if allow_missing {
-                    log::warning(&msg);
-                } else {
-                    log::error(&msg);
-                    return Err(CatalogError::MissingFiles);
-                }
-            }
-        }
-        Ok(BackupFiles {
-            data: slots
-                .into_iter()
-                .map(|s| (s.name, s.keys))
-                .collect(),
-        })
+        let items: Vec<String> = entries.into_iter().map(|e| e.key).collect();
+        backup_files_from_listing(info, &source_dir, &self.server, &items, allow_missing)
     }
 
     /// `get_wal_paths`: WAL name (without compression suffix) -> object key.
     pub async fn wal_paths(&mut self) -> Result<&BTreeMap<String, String>> {
         if self.wal_paths.is_none() {
-            let mut paths = BTreeMap::new();
-            for e in self.store.list(&format!("{}/", self.wal_prefix), None).await? {
-                let base = basename(&e.key);
-                if xlog::is_any_xlog_file(base) {
-                    // an uncompressed xlog of some kind
-                    paths.insert(base.to_string(), e.key.clone());
-                } else {
-                    // allow one suffix for compression and try again
-                    let (name, suffix) = splitext(base);
-                    if ALLOWED_COMPRESSIONS.iter().any(|(ext, _)| *ext == suffix) && xlog::is_any_xlog_file(name) {
-                        paths.insert(name.to_string(), e.key.clone());
-                    }
-                }
-            }
-            self.wal_paths = Some(paths);
+            let keys: Vec<String> = self.store.list(&format!("{}/", self.wal_prefix), None).await?.into_iter().map(|e| e.key).collect();
+            self.wal_paths = Some(wal_paths_from_listing(&keys));
         }
         Ok(self.wal_paths.as_ref().unwrap())
+    }
+
+    /// `<path>/<server>/base`
+    pub fn base_prefix(&self) -> &str {
+        &self.prefix
+    }
+
+    /// `<path>/<server>/wals`
+    pub fn wal_prefix(&self) -> &str {
+        &self.wal_prefix
     }
 
     pub fn remove_wal_from_cache(&mut self, wal_name: &str) {
@@ -372,14 +246,8 @@ impl Catalog {
     }
 
     async fn populate_annotation_cache(&mut self) -> Result<()> {
-        let mut cache = HashSet::new();
-        for e in self.store.list(&format!("{}/", self.prefix), None).await? {
-            let parts: Vec<&str> = e.key.split('/').collect();
-            if parts.len() > 3 && parts[parts.len() - 2] == "annotations" {
-                cache.insert((parts[parts.len() - 3].to_string(), parts[parts.len() - 1].to_string()));
-            }
-        }
-        self.annotations = Some(cache);
+        let keys: Vec<String> = self.store.list(&format!("{}/", self.prefix), None).await?.into_iter().map(|e| e.key).collect();
+        self.annotations = Some(annotation_cache_from_listing(&keys));
         Ok(())
     }
 
@@ -399,15 +267,192 @@ impl Catalog {
         let Some(bytes) = self.read_object(&key).await? else {
             return Ok(None);
         };
-        // `readline()`: up to and including the first newline
-        let end = bytes.iter().position(|b| *b == b'\n').map_or(bytes.len(), |i| i + 1);
-        String::from_utf8(bytes[..end].to_vec())
-            .map(Some)
-            .map_err(|e| CatalogError::Other(format!("annotation {key} is not UTF-8: {e}")))
+        annotation_first_line(&key, &bytes).map(Some)
     }
 
     pub async fn keep_target(&mut self, backup_id: &str) -> Result<Option<String>> {
         self.keep_target_with(backup_id, true).await
+    }
+}
+
+/// `get_backup_files` on the listing (delimiter `/`) of `<source_dir>/`.
+pub fn backup_files_from_listing(
+    info: &BackupInfo,
+    source_dir: &str,
+    server: &str,
+    items: &[String],
+    allow_missing: bool,
+) -> Result<BackupFiles> {
+    struct Slot {
+        name: String,
+        base: String,
+        keys: Vec<BackupKey>,
+        main_found: bool,
+    }
+    let mut slots = vec![Slot {
+        name: "data".into(),
+        base: join(&[source_dir, "data"]),
+        keys: vec![],
+        main_found: false,
+    }];
+    let tablespaces = info.tablespaces().map_err(|e| CatalogError::Other(e.to_string()))?;
+    for t in tablespaces.into_iter().flatten() {
+        slots.push(Slot {
+            name: t.oid.to_string(),
+            base: join(&[source_dir, &t.oid.to_string()]),
+            keys: vec![],
+            main_found: false,
+        });
+    }
+
+    for item in items {
+        let item = item.as_str();
+        for slot in slots.iter_mut() {
+            if !item.starts_with(&slot.base) {
+                continue;
+            }
+            // Automatically detect additional files
+            let suffix = &item[slot.base.len()..];
+            // Avoid to match items that are prefix of other items
+            if !suffix.starts_with(['.', '_']) {
+                log::debug(&format!("Skipping spurious prefix match: {}|{suffix}", slot.base));
+                continue;
+            }
+            // A suffix starting with `_` is an additional part, otherwise it is the main file.
+            let is_part = suffix.starts_with('_');
+            let ext = if is_part {
+                suffix.split_once('.').map_or(suffix, |(_, e)| e)
+            } else {
+                &suffix[1..]
+            };
+            let compression = match ext {
+                "tar" => Ok(Compression::None),
+                "tar.gz" => Ok(Compression::Gzip),
+                "tar.zst" => Ok(Compression::Zstd),
+                "tar.bz2" => Err(CompressionError::Unsupported("bzip2".into())),
+                "tar.snappy" => Err(CompressionError::Unsupported("snappy".into())),
+                "tar.lz4" => Err(CompressionError::Unsupported("lz4".into())),
+                _ => {
+                    log::warning(&format!("Skipping unknown extension: {ext}"));
+                    continue;
+                }
+            };
+            let entry = BackupKey { key: item.to_string(), compression };
+            if is_part {
+                slot.keys.push(entry);
+            } else if slot.main_found {
+                // the original overwrites `info.path`: the last main file wins
+                slot.keys[0] = entry;
+            } else {
+                slot.keys.insert(0, entry);
+                slot.main_found = true;
+            }
+            log::info(&format!(
+                "Found file from backup '{}' of server '{}': {item}",
+                info.backup_id(),
+                server
+            ));
+            break;
+        }
+    }
+
+    let no_snapshots = info.raw("snapshots_info").is_none();
+    for slot in &slots {
+        if !slot.main_found && no_snapshots {
+            let msg = format!("Missing file {}.* for server {}", slot.base, server);
+            if allow_missing {
+                log::warning(&msg);
+            } else {
+                log::error(&msg);
+                return Err(CatalogError::MissingFiles);
+            }
+        }
+    }
+    Ok(BackupFiles {
+        data: slots
+            .into_iter()
+            .map(|s| (s.name, s.keys))
+            .collect(),
+    })
+}
+
+/// `get_wal_paths` on the recursive listing of `<path>/<server>/wals/`.
+pub fn wal_paths_from_listing(keys: &[String]) -> BTreeMap<String, String> {
+    let mut paths = BTreeMap::new();
+    for key in keys {
+        let base = basename(key);
+        if xlog::is_any_xlog_file(base) {
+            // an uncompressed xlog of some kind
+            paths.insert(base.to_string(), key.clone());
+        } else {
+            // allow one suffix for compression and try again
+            let (name, suffix) = splitext(base);
+            if ALLOWED_COMPRESSIONS.iter().any(|(ext, _)| *ext == suffix) && xlog::is_any_xlog_file(name) {
+                paths.insert(name.to_string(), key.clone());
+            }
+        }
+    }
+    paths
+}
+
+/// `_populate_annotation_cache` on the recursive listing of `<path>/<server>/base/`.
+pub fn annotation_cache_from_listing(keys: &[String]) -> HashSet<(String, String)> {
+    let mut cache = HashSet::new();
+    for key in keys {
+        let parts: Vec<&str> = key.split('/').collect();
+        if parts.len() > 3 && parts[parts.len() - 2] == "annotations" {
+            cache.insert((parts[parts.len() - 3].to_string(), parts[parts.len() - 1].to_string()));
+        }
+    }
+    cache
+}
+
+/// `readline().decode("utf-8")` of an annotation object.
+pub fn annotation_first_line(key: &str, bytes: &[u8]) -> Result<String> {
+    // `readline()`: up to and including the first newline
+    let end = bytes.iter().position(|b| *b == b'\n').map_or(bytes.len(), |i| i + 1);
+    String::from_utf8(bytes[..end].to_vec()).map_err(|e| CatalogError::Other(format!("annotation {key} is not UTF-8: {e}")))
+}
+
+/// `parse_backup_id` on a loaded backup list.
+pub fn resolve_in(backups: &BTreeMap<String, BackupInfo>, server: &str, id_or_name: &str) -> Result<String> {
+    if is_backup_id(id_or_name) {
+        return Ok(id_or_name.to_string());
+    }
+    if !backups.is_empty() {
+        let found = match id_or_name {
+            "last" | "latest" => backups
+                .iter()
+                .rev()
+                .find(|(_, b)| b.status() != Some(STATUS_STARTED))
+                .map(|(id, _)| id.clone()),
+            "first" | "oldest" => backups
+                .iter()
+                .find(|(_, b)| b.status() != Some(STATUS_STARTED))
+                .map(|(id, _)| id.clone()),
+            "last-failed" => backups
+                .iter()
+                .rev()
+                .find(|(_, b)| b.status() == Some(STATUS_FAILED))
+                .map(|(id, _)| id.clone()),
+            _ => None,
+        };
+        if let Some(id) = found {
+            return Ok(id);
+        }
+    }
+    let matching: Vec<&str> = backups
+        .values()
+        .filter(|b| b.backup_name() == Some(id_or_name))
+        .map(|b| b.backup_id())
+        .collect();
+    match matching.as_slice() {
+        [] => Err(CatalogError::Other(format!("Unknown backup '{id_or_name}' for server '{server}'"))),
+        [one] => Ok(one.to_string()),
+        many => Err(CatalogError::Other(format!(
+            "Multiple backups found matching name '{id_or_name}' (try using backup ID instead): {}",
+            many.join(" ")
+        ))),
     }
 }
 

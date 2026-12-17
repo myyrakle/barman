@@ -1,34 +1,7 @@
 mod cmd;
 
-use clap::Parser;
 use std::ffi::OsString;
 use std::path::Path;
-
-/// Dispatcher-level parser for stub commands: only provides --help until implemented.
-#[derive(Parser)]
-#[command(disable_version_flag = true)]
-struct Stub {
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-    _rest: Vec<OsString>,
-}
-
-pub(crate) fn run_stub(name: &'static str, args: Vec<OsString>) -> i32 {
-    let mut argv = vec![OsString::from(name)];
-    argv.extend(args);
-    // clap prints help and exits 0 on --help, and exits 2 on parse errors.
-    let _ = Stub::command_for(name).try_get_matches_from(argv).map_err(|e| e.exit());
-    eprintln!("{name}: not implemented");
-    4
-}
-
-trait CommandFor {
-    fn command_for(name: &'static str) -> clap::Command;
-}
-impl CommandFor for Stub {
-    fn command_for(name: &'static str) -> clap::Command {
-        <Stub as clap::CommandFactory>::command().name(name).bin_name(name)
-    }
-}
 
 fn dispatch(name: &str, args: Vec<OsString>) -> Option<i32> {
     Some(match name {
