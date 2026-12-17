@@ -12,9 +12,22 @@ pub struct MinioEnv {
     pub region: String,
 }
 
+/// `true` when `BARMAN_RS_IT=1`; otherwise prints a loud one-line
+/// `SKIPPED` notice for the current test straight to stderr (not through
+/// `eprintln!`, which the test harness captures for passing tests).
+pub fn it_enabled() -> bool {
+    if std::env::var("BARMAN_RS_IT").ok().as_deref() == Some("1") {
+        return true;
+    }
+    use std::io::Write;
+    let name = std::thread::current().name().unwrap_or("?").to_string();
+    let _ = writeln!(std::io::stderr(), "SKIPPED (BARMAN_RS_IT unset): {name}");
+    false
+}
+
 /// Returns Some only when `BARMAN_RS_IT=1`; otherwise tests should skip.
 pub fn minio() -> Option<MinioEnv> {
-    if std::env::var("BARMAN_RS_IT").ok().as_deref() != Some("1") {
+    if !it_enabled() {
         return None;
     }
     let get = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
@@ -37,7 +50,7 @@ pub fn oracle(cmd: &str, args: &[&str]) -> Output {
 /// `BARMAN_RS_IT` is unset; when it is `1`, panics loudly if the oracle venv
 /// cannot run `python -c <imports>` (run `make oracle-venv`).
 pub fn oracle_ready(imports: &str) -> bool {
-    if std::env::var("BARMAN_RS_IT").ok().as_deref() != Some("1") {
+    if !it_enabled() {
         return false;
     }
     let out = oracle("python", &["-c", imports]);

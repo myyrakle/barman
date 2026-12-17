@@ -42,6 +42,9 @@ fn repo() -> String {
 /// share one PostgreSQL and pause/kill things, so they run one at a time.
 pub fn start() -> Option<MutexGuard<'static, ()>> {
     if std::env::var("BARMAN_RS_IT").ok().as_deref() != Some("1") {
+        use std::io::Write;
+        let name = std::thread::current().name().unwrap_or("?").to_string();
+        let _ = writeln!(std::io::stderr(), "SKIPPED (BARMAN_RS_IT unset): {name}");
         return None;
     }
     let g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
