@@ -141,7 +141,7 @@ fn set_times(p: &Path, t: &Times) -> io::Result<()> {
     let c = CString::new(p.as_os_str().as_bytes()).map_err(|e| invalid(e.to_string()))?;
     let ts = [
         libc::timespec { tv_sec: 0, tv_nsec: libc::UTIME_OMIT },
-        libc::timespec { tv_sec: t.sec as libc::time_t, tv_nsec: t.nsec as _ },
+        libc::timespec { tv_sec: t.sec as _, tv_nsec: t.nsec as _ },
     ];
     let rc = unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), ts.as_ptr(), libc::AT_SYMLINK_NOFOLLOW) };
     if rc != 0 {
@@ -377,7 +377,7 @@ fn apply_dir_meta(d: &DirMeta) -> io::Result<()> {
     f.set_permissions(fs::Permissions::from_mode(d.mode))?;
     let ts = [
         libc::timespec { tv_sec: 0, tv_nsec: libc::UTIME_OMIT },
-        libc::timespec { tv_sec: d.times.sec as libc::time_t, tv_nsec: d.times.nsec as _ },
+        libc::timespec { tv_sec: d.times.sec as _, tv_nsec: d.times.nsec as _ },
     ];
     if unsafe { libc::futimens(std::os::unix::io::AsRawFd::as_raw_fd(&f), ts.as_ptr()) } != 0 {
         return Err(io::Error::last_os_error());
