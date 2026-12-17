@@ -212,8 +212,29 @@ impl Restored {
     /// Recovers from the WAL archive (Rust wal-restore) and waits for the
     /// end of recovery.
     pub fn start(&mut self) {
+        self.start_with("");
+    }
+
+    /// Recovers only until consistency is reached from the backup alone
+    /// (`recovery_target = 'immediate'`), then promotes.
+    pub fn start_immediate(&mut self) {
+        self.start_with("recovery_target = 'immediate'\nrecovery_target_action = 'promote'\n");
+    }
+
+    /// Asserts that recovery started from the backup_label written by the
+    /// backup (not crash recovery from the copied pg_control), at the
+    /// backup's start location.
+    pub fn assert_backup_label_used(&self, begin_xlog: &str) {
+        ok(&exec(&["test", "-f", &format!("{}/backup_label.old", self.dir)]));
+        let log = ok(&exec(&["cat", &format!("{}/startup.log", self.dir)]));
+        let want = format!("starting backup recovery with redo LSN {begin_xlog},");
+        assert!(log.contains(&want), "'{want}' not in startup log:\n{log}");
+    }
+
+    fn start_with(&mut self, extra: &str) {
         let conf = format!(
             "restore_command = '{RUST} barman-cloud-wal-restore --endpoint-url {ENDPOINT} {WAL_URL} {WAL_SERVER} %f %p'\n\
+             {extra}\
              recovery_target_timeline = 'current'\n\
              archive_mode = off\n\
              listen_addresses = ''\n\
@@ -342,6 +363,18 @@ pub fn backup_ids(prefix: &str, server: &str) -> Vec<String> {
         .collect();
     ids.dedup();
     ids
+}
+
+/// Member names of an archive, read with Python `tarfile` (any compression).
+pub fn tar_members(key: &str) -> Vec<String> {
+    let script = format!(
+        "import boto3,io,tarfile,zstandard\ns=boto3.client('s3',endpoint_url='{ENDPOINT}')\n\
+         b=s.get_object(Bucket='{BUCKET}',Key='{key}')['Body'].read()\n\
+         if '{key}'.endswith('.zst'): b=zstandard.ZstdDecompressor().stream_reader(io.BytesIO(b)).read()\n\
+         t=tarfile.open(fileobj=io.BytesIO(b),mode='r:*')\n\
+         print('\\n'.join(t.getnames()))"
+    );
+    ok(&exec(&[&format!("{ORACLE}/python"), "-c", &script])).lines().map(str::to_string).collect()
 }
 
 /// Python barman-cloud-restore into a fresh directory, mapping the tablespace.

@@ -103,6 +103,7 @@ fn rust_backup_python_restore_checksums_equal() {
     let mut r = Restored::new("py");
     python_restore(&prefix, SERVER, &id, &r);
     r.start();
+    r.assert_backup_label_used(&field(&backup_info(&prefix, SERVER, &id), "begin_xlog"));
     assert_eq!(checksums(RESTORE_PORT), before);
     // the tablespace is restored at the mapped location
     let loc = psql_ok(RESTORE_PORT, "postgres", &format!("SELECT pg_tablespace_location(oid) FROM pg_tablespace WHERE spcname = '{TABLESPACE}'"));
@@ -120,7 +121,9 @@ fn rust_gzip_backup_python_restore() {
     assert!(list(&prefix).iter().any(|(k, _)| k.ends_with("/data.tar.gz")));
     let mut r = Restored::new("gz");
     python_restore(&prefix, SERVER, &id, &r);
-    r.start();
+    // consistent from the backup alone (no WAL replay past its end)
+    r.start_immediate();
+    r.assert_backup_label_used(&field(&backup_info(&prefix, SERVER, &id), "begin_xlog"));
     assert_eq!(checksums(RESTORE_PORT), before);
 }
 
@@ -202,9 +205,20 @@ fn archive_split_naming() {
     got.sort();
     assert_eq!(got, expect);
 
+    // backup_label is added after pg_control (and the config files outside
+    // PGDATA, none here) once pg_backup_stop returned: it is the last member
+    // of the last part, and pg_control is in the last part or before.
+    let last = got.last().unwrap();
+    let members = tar_members(&format!("{base}{last}"));
+    assert_eq!(members.last().map(String::as_str), Some("backup_label"), "{last}: {members:?}");
+    assert_eq!(members.iter().filter(|m| *m == "backup_label").count(), 1);
+    let has_control = |n: &String| tar_members(&format!("{base}{n}")).iter().any(|m| m == "global/pg_control");
+    assert!(has_control(last) || has_control(&got[got.len() - 2]), "pg_control not in the last parts");
+
     let mut r = Restored::new("split");
     python_restore(&prefix, SERVER, &id, &r);
     r.start();
+    r.assert_backup_label_used(&field(&backup_info(&prefix, SERVER, &id), "begin_xlog"));
     assert_eq!(checksums(RESTORE_PORT), before);
 }
 
