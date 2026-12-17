@@ -1,0 +1,1555 @@
+{
+ "python": "3.14.4",
+ "cases": [
+  {
+   "name": "none",
+   "src": "None",
+   "value": null,
+   "repr": "None"
+  },
+  {
+   "name": "true",
+   "src": "True",
+   "value": true,
+   "repr": "True"
+  },
+  {
+   "name": "false",
+   "src": "False",
+   "value": false,
+   "repr": "False"
+  },
+  {
+   "name": "empty_list",
+   "src": "[]",
+   "value": {
+    "list": []
+   },
+   "repr": "[]"
+  },
+  {
+   "name": "empty_tuple",
+   "src": "()",
+   "value": {
+    "tuple": []
+   },
+   "repr": "()"
+  },
+  {
+   "name": "empty_dict",
+   "src": "{}",
+   "value": {
+    "dict": []
+   },
+   "repr": "{}"
+  },
+  {
+   "name": "one_tuple",
+   "src": "(1,)",
+   "value": {
+    "tuple": [
+     {
+      "int": "1"
+     }
+    ]
+   },
+   "repr": "(1,)"
+  },
+  {
+   "name": "tablespaces",
+   "src": "[('ts 1', 16390, '/var/lib/pg tbs')]",
+   "value": {
+    "list": [
+     {
+      "tuple": [
+       {
+        "str": "ts 1"
+       },
+       {
+        "int": "16390"
+       },
+       {
+        "str": "/var/lib/pg tbs"
+       }
+      ]
+     }
+    ]
+   },
+   "repr": "[('ts 1', 16390, '/var/lib/pg tbs')]"
+  },
+  {
+   "name": "tablespaces_two",
+   "src": "[('a', 16390, '/x'), ('b', 16391, '/y')]",
+   "value": {
+    "list": [
+     {
+      "tuple": [
+       {
+        "str": "a"
+       },
+       {
+        "int": "16390"
+       },
+       {
+        "str": "/x"
+       }
+      ]
+     },
+     {
+      "tuple": [
+       {
+        "str": "b"
+       },
+       {
+        "int": "16391"
+       },
+       {
+        "str": "/y"
+       }
+      ]
+     }
+    ]
+   },
+   "repr": "[('a', 16390, '/x'), ('b', 16391, '/y')]"
+  },
+  {
+   "name": "copy_stats",
+   "src": "{'total_time': 12.5, 'number_of_workers': 4, 'analysis_time': 0, 'analysis_time_per_item': {'data': 0}, 'copy_time_per_item': {'data': 3.0}, 'serialized_copy_time_per_item': {'data': 11.25}, 'copy_time': 3.0, 'serialized_copy_time': 11.25}",
+   "value": {
+    "dict": [
+     [
+      {
+       "str": "total_time"
+      },
+      {
+       "float": "4029000000000000"
+      }
+     ],
+     [
+      {
+       "str": "number_of_workers"
+      },
+      {
+       "int": "4"
+      }
+     ],
+     [
+      {
+       "str": "analysis_time"
+      },
+      {
+       "int": "0"
+      }
+     ],
+     [
+      {
+       "str": "analysis_time_per_item"
+      },
+      {
+       "dict": [
+        [
+         {
+          "str": "data"
+         },
+         {
+          "int": "0"
+         }
+        ]
+       ]
+      }
+     ],
+     [
+      {
+       "str": "copy_time_per_item"
+      },
+      {
+       "dict": [
+        [
+         {
+          "str": "data"
+         },
+         {
+          "float": "4008000000000000"
+         }
+        ]
+       ]
+      }
+     ],
+     [
+      {
+       "str": "serialized_copy_time_per_item"
+      },
+      {
+       "dict": [
+        [
+         {
+          "str": "data"
+         },
+         {
+          "float": "4026800000000000"
+         }
+        ]
+       ]
+      }
+     ],
+     [
+      {
+       "str": "copy_time"
+      },
+      {
+       "float": "4008000000000000"
+      }
+     ],
+     [
+      {
+       "str": "serialized_copy_time"
+      },
+      {
+       "float": "4026800000000000"
+      }
+     ]
+    ]
+   },
+   "repr": "{'total_time': 12.5, 'number_of_workers': 4, 'analysis_time': 0, 'analysis_time_per_item': {'data': 0}, 'copy_time_per_item': {'data': 3.0}, 'serialized_copy_time_per_item': {'data': 11.25}, 'copy_time': 3.0, 'serialized_copy_time': 11.25}"
+  },
+  {
+   "name": "copy_stats_empty_dicts",
+   "src": "{'total_time': 0.000123, 'copy_time_per_item': {}}",
+   "value": {
+    "dict": [
+     [
+      {
+       "str": "total_time"
+      },
+      {
+       "float": "3f201f31f46ed246"
+      }
+     ],
+     [
+      {
+       "str": "copy_time_per_item"
+      },
+      {
+       "dict": []
+      }
+     ]
+    ]
+   },
+   "repr": "{'total_time': 0.000123, 'copy_time_per_item': {}}"
+  },
+  {
+   "name": "included_files",
+   "src": "['/etc/postgresql/postgresql.conf', '/etc/postgresql/pg_hba.conf']",
+   "value": {
+    "list": [
+     {
+      "str": "/etc/postgresql/postgresql.conf"
+     },
+     {
+      "str": "/etc/postgresql/pg_hba.conf"
+     }
+    ]
+   },
+   "repr": "['/etc/postgresql/postgresql.conf', '/etc/postgresql/pg_hba.conf']"
+  },
+  {
+   "name": "backup_label_str",
+   "src": "'START WAL LOCATION: 0/2000028 (file 000000010000000000000002)\\nCHECKPOINT LOCATION: 0/2000060\\nLABEL: it\\'s \"quoted\"\\t\u0442\u0435\u0441\u0442 \ud55c\uae00 \ud83d\ude00\\n'",
+   "value": {
+    "str": "START WAL LOCATION: 0/2000028 (file 000000010000000000000002)\nCHECKPOINT LOCATION: 0/2000060\nLABEL: it's \"quoted\"\t\u0442\u0435\u0441\u0442 \ud55c\uae00 \ud83d\ude00\n"
+   },
+   "repr": "'START WAL LOCATION: 0/2000028 (file 000000010000000000000002)\\nCHECKPOINT LOCATION: 0/2000060\\nLABEL: it\\'s \"quoted\"\\t\u0442\u0435\u0441\u0442 \ud55c\uae00 \ud83d\ude00\\n'"
+  },
+  {
+   "name": "backup_label_bytes_like",
+   "src": "'line1\\r\\nline2\\n'",
+   "value": {
+    "str": "line1\r\nline2\n"
+   },
+   "repr": "'line1\\r\\nline2\\n'"
+  },
+  {
+   "name": "s_empty",
+   "src": "''",
+   "value": {
+    "str": ""
+   },
+   "repr": "''"
+  },
+  {
+   "name": "s_plain",
+   "src": "'abc'",
+   "value": {
+    "str": "abc"
+   },
+   "repr": "'abc'"
+  },
+  {
+   "name": "s_squote",
+   "src": "\"it's\"",
+   "value": {
+    "str": "it's"
+   },
+   "repr": "\"it's\""
+  },
+  {
+   "name": "s_dquote",
+   "src": "'say \"hi\"'",
+   "value": {
+    "str": "say \"hi\""
+   },
+   "repr": "'say \"hi\"'"
+  },
+  {
+   "name": "s_both_quotes",
+   "src": "'it\\'s \"x\"'",
+   "value": {
+    "str": "it's \"x\""
+   },
+   "repr": "'it\\'s \"x\"'"
+  },
+  {
+   "name": "s_backslash",
+   "src": "'a\\\\b'",
+   "value": {
+    "str": "a\\b"
+   },
+   "repr": "'a\\\\b'"
+  },
+  {
+   "name": "s_nl_tab_cr",
+   "src": "'a\\nb\\tc\\rd'",
+   "value": {
+    "str": "a\nb\tc\rd"
+   },
+   "repr": "'a\\nb\\tc\\rd'"
+  },
+  {
+   "name": "s_nul",
+   "src": "'a\\x00b'",
+   "value": {
+    "str": "a\u0000b"
+   },
+   "repr": "'a\\x00b'"
+  },
+  {
+   "name": "s_del",
+   "src": "'a\\x7fb'",
+   "value": {
+    "str": "a\u007fb"
+   },
+   "repr": "'a\\x7fb'"
+  },
+  {
+   "name": "s_c0",
+   "src": "'\\x00\\x01\\x02\\x03\\x04\\x05\\x06\\x07\\x08\\t\\n\\x0b\\x0c\\r\\x0e\\x0f\\x10\\x11\\x12\\x13\\x14\\x15\\x16\\x17\\x18\\x19\\x1a\\x1b\\x1c\\x1d\\x1e\\x1f'",
+   "value": {
+    "str": "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f"
+   },
+   "repr": "'\\x00\\x01\\x02\\x03\\x04\\x05\\x06\\x07\\x08\\t\\n\\x0b\\x0c\\r\\x0e\\x0f\\x10\\x11\\x12\\x13\\x14\\x15\\x16\\x17\\x18\\x19\\x1a\\x1b\\x1c\\x1d\\x1e\\x1f'"
+  },
+  {
+   "name": "s_c1",
+   "src": "'\\x80\\x81\\x82\\x83\\x84\\x85\\x86\\x87\\x88\\x89\\x8a\\x8b\\x8c\\x8d\\x8e\\x8f\\x90\\x91\\x92\\x93\\x94\\x95\\x96\\x97\\x98\\x99\\x9a\\x9b\\x9c\\x9d\\x9e\\x9f'",
+   "value": {
+    "str": "\u0080\u0081\u0082\u0083\u0084\u0085\u0086\u0087\u0088\u0089\u008a\u008b\u008c\u008d\u008e\u008f\u0090\u0091\u0092\u0093\u0094\u0095\u0096\u0097\u0098\u0099\u009a\u009b\u009c\u009d\u009e\u009f"
+   },
+   "repr": "'\\x80\\x81\\x82\\x83\\x84\\x85\\x86\\x87\\x88\\x89\\x8a\\x8b\\x8c\\x8d\\x8e\\x8f\\x90\\x91\\x92\\x93\\x94\\x95\\x96\\x97\\x98\\x99\\x9a\\x9b\\x9c\\x9d\\x9e\\x9f'"
+  },
+  {
+   "name": "s_nbsp",
+   "src": "'a\\xa0b'",
+   "value": {
+    "str": "a\u00a0b"
+   },
+   "repr": "'a\\xa0b'"
+  },
+  {
+   "name": "s_korean",
+   "src": "'\ud55c\uae00 \ud14c\uc2a4\ud2b8'",
+   "value": {
+    "str": "\ud55c\uae00 \ud14c\uc2a4\ud2b8"
+   },
+   "repr": "'\ud55c\uae00 \ud14c\uc2a4\ud2b8'"
+  },
+  {
+   "name": "s_emoji",
+   "src": "'\ud83d\ude00\ud83d\udc4d\ud83c\udffd'",
+   "value": {
+    "str": "\ud83d\ude00\ud83d\udc4d\ud83c\udffd"
+   },
+   "repr": "'\ud83d\ude00\ud83d\udc4d\ud83c\udffd'"
+  },
+  {
+   "name": "s_ideographic_space",
+   "src": "'a\\u3000b'",
+   "value": {
+    "str": "a\u3000b"
+   },
+   "repr": "'a\\u3000b'"
+  },
+  {
+   "name": "s_ls_ps",
+   "src": "'a\\u2028b\\u2029c'",
+   "value": {
+    "str": "a\u2028b\u2029c"
+   },
+   "repr": "'a\\u2028b\\u2029c'"
+  },
+  {
+   "name": "s_zwj_bom",
+   "src": "'a\\u200db\\ufeffc'",
+   "value": {
+    "str": "a\u200db\ufeffc"
+   },
+   "repr": "'a\\u200db\\ufeffc'"
+  },
+  {
+   "name": "s_soft_hyphen",
+   "src": "'a\\xadb'",
+   "value": {
+    "str": "a\u00adb"
+   },
+   "repr": "'a\\xadb'"
+  },
+  {
+   "name": "s_latin",
+   "src": "'caf\u00e9 \u00f1 \u00df'",
+   "value": {
+    "str": "caf\u00e9 \u00f1 \u00df"
+   },
+   "repr": "'caf\u00e9 \u00f1 \u00df'"
+  },
+  {
+   "name": "s_private_use",
+   "src": "'\\ue000'",
+   "value": {
+    "str": "\ue000"
+   },
+   "repr": "'\\ue000'"
+  },
+  {
+   "name": "s_unassigned",
+   "src": "'\\u0378'",
+   "value": {
+    "str": "\u0378"
+   },
+   "repr": "'\\u0378'"
+  },
+  {
+   "name": "s_nonchar",
+   "src": "'\\U0010ffff'",
+   "value": {
+    "str": "\udbff\udfff"
+   },
+   "repr": "'\\U0010ffff'"
+  },
+  {
+   "name": "s_astral_unassigned",
+   "src": "'\\U000e0080'",
+   "value": {
+    "str": "\udb40\udc80"
+   },
+   "repr": "'\\U000e0080'"
+  },
+  {
+   "name": "s_tag_char",
+   "src": "'\\U000e0001'",
+   "value": {
+    "str": "\udb40\udc01"
+   },
+   "repr": "'\\U000e0001'"
+  },
+  {
+   "name": "s_only_squote",
+   "src": "\"'\"",
+   "value": {
+    "str": "'"
+   },
+   "repr": "\"'\""
+  },
+  {
+   "name": "s_only_dquote",
+   "src": "'\"'",
+   "value": {
+    "str": "\""
+   },
+   "repr": "'\"'"
+  },
+  {
+   "name": "s_quote_backslash",
+   "src": "\"'\\\\\"",
+   "value": {
+    "str": "'\\"
+   },
+   "repr": "\"'\\\\\""
+  },
+  {
+   "name": "s_space_variants",
+   "src": "'\\u2000\\u2003\\u202f\\u205f'",
+   "value": {
+    "str": "\u2000\u2003\u202f\u205f"
+   },
+   "repr": "'\\u2000\\u2003\\u202f\\u205f'"
+  },
+  {
+   "name": "s_combining",
+   "src": "'e\u0301'",
+   "value": {
+    "str": "e\u0301"
+   },
+   "repr": "'e\u0301'"
+  },
+  {
+   "name": "s_surrogate_lookalike",
+   "src": "'\\ud7ff\\ue000'",
+   "value": {
+    "str": "\ud7ff\ue000"
+   },
+   "repr": "'\\ud7ff\\ue000'"
+  },
+  {
+   "name": "int_0",
+   "src": "0",
+   "value": {
+    "int": "0"
+   },
+   "repr": "0"
+  },
+  {
+   "name": "int_1",
+   "src": "1",
+   "value": {
+    "int": "1"
+   },
+   "repr": "1"
+  },
+  {
+   "name": "int_-1",
+   "src": "-1",
+   "value": {
+    "int": "-1"
+   },
+   "repr": "-1"
+  },
+  {
+   "name": "int_42",
+   "src": "42",
+   "value": {
+    "int": "42"
+   },
+   "repr": "42"
+  },
+  {
+   "name": "int_-42",
+   "src": "-42",
+   "value": {
+    "int": "-42"
+   },
+   "repr": "-42"
+  },
+  {
+   "name": "int_16390",
+   "src": "16390",
+   "value": {
+    "int": "16390"
+   },
+   "repr": "16390"
+  },
+  {
+   "name": "int_2147483648",
+   "src": "2147483648",
+   "value": {
+    "int": "2147483648"
+   },
+   "repr": "2147483648"
+  },
+  {
+   "name": "int_-2147483648",
+   "src": "-2147483648",
+   "value": {
+    "int": "-2147483648"
+   },
+   "repr": "-2147483648"
+  },
+  {
+   "name": "int_9223372036854775807",
+   "src": "9223372036854775807",
+   "value": {
+    "int": "9223372036854775807"
+   },
+   "repr": "9223372036854775807"
+  },
+  {
+   "name": "int_-9223372036854775808",
+   "src": "-9223372036854775808",
+   "value": {
+    "int": "-9223372036854775808"
+   },
+   "repr": "-9223372036854775808"
+  },
+  {
+   "name": "f_zero",
+   "src": "0.0",
+   "value": {
+    "float": "0000000000000000"
+   },
+   "repr": "0.0"
+  },
+  {
+   "name": "f_negzero",
+   "src": "-0.0",
+   "value": {
+    "float": "8000000000000000"
+   },
+   "repr": "-0.0"
+  },
+  {
+   "name": "f_one",
+   "src": "1.0",
+   "value": {
+    "float": "3ff0000000000000"
+   },
+   "repr": "1.0"
+  },
+  {
+   "name": "f_12",
+   "src": "12.0",
+   "value": {
+    "float": "4028000000000000"
+   },
+   "repr": "12.0"
+  },
+  {
+   "name": "f_12_5",
+   "src": "12.5",
+   "value": {
+    "float": "4029000000000000"
+   },
+   "repr": "12.5"
+  },
+  {
+   "name": "f_01",
+   "src": "0.1",
+   "value": {
+    "float": "3fb999999999999a"
+   },
+   "repr": "0.1"
+  },
+  {
+   "name": "f_third",
+   "src": "0.3333333333333333",
+   "value": {
+    "float": "3fd5555555555555"
+   },
+   "repr": "0.3333333333333333"
+  },
+  {
+   "name": "f_neg",
+   "src": "-3.25",
+   "value": {
+    "float": "c00a000000000000"
+   },
+   "repr": "-3.25"
+  },
+  {
+   "name": "f_1e15",
+   "src": "1000000000000000.0",
+   "value": {
+    "float": "430c6bf526340000"
+   },
+   "repr": "1000000000000000.0"
+  },
+  {
+   "name": "f_1e16",
+   "src": "1e+16",
+   "value": {
+    "float": "4341c37937e08000"
+   },
+   "repr": "1e+16"
+  },
+  {
+   "name": "f_1e16p1",
+   "src": "1.2345678e+16",
+   "value": {
+    "float": "4345ee2a13d9c600"
+   },
+   "repr": "1.2345678e+16"
+  },
+  {
+   "name": "f_9999",
+   "src": "9999999999999998.0",
+   "value": {
+    "float": "4341c37937e07fff"
+   },
+   "repr": "9999999999999998.0"
+  },
+  {
+   "name": "f_1e22",
+   "src": "1e+22",
+   "value": {
+    "float": "4480f0cf064dd592"
+   },
+   "repr": "1e+22"
+  },
+  {
+   "name": "f_1e100",
+   "src": "1e+100",
+   "value": {
+    "float": "54b249ad2594c37d"
+   },
+   "repr": "1e+100"
+  },
+  {
+   "name": "f_1e-4",
+   "src": "0.0001",
+   "value": {
+    "float": "3f1a36e2eb1c432d"
+   },
+   "repr": "0.0001"
+  },
+  {
+   "name": "f_1e-5",
+   "src": "1e-05",
+   "value": {
+    "float": "3ee4f8b588e368f1"
+   },
+   "repr": "1e-05"
+  },
+  {
+   "name": "f_15e-7",
+   "src": "1.5e-07",
+   "value": {
+    "float": "3e8421f5f40d8376"
+   },
+   "repr": "1.5e-07"
+  },
+  {
+   "name": "f_0001234",
+   "src": "0.0001234",
+   "value": {
+    "float": "3f202c9dedbc309d"
+   },
+   "repr": "0.0001234"
+  },
+  {
+   "name": "f_5e-324",
+   "src": "5e-324",
+   "value": {
+    "float": "0000000000000001"
+   },
+   "repr": "5e-324"
+  },
+  {
+   "name": "f_max",
+   "src": "1.7976931348623157e+308",
+   "value": {
+    "float": "7fefffffffffffff"
+   },
+   "repr": "1.7976931348623157e+308"
+  },
+  {
+   "name": "f_min_normal",
+   "src": "2.2250738585072014e-308",
+   "value": {
+    "float": "0010000000000000"
+   },
+   "repr": "2.2250738585072014e-308"
+  },
+  {
+   "name": "f_2_30",
+   "src": "1073741824.0",
+   "value": {
+    "float": "41d0000000000000"
+   },
+   "repr": "1073741824.0"
+  },
+  {
+   "name": "f_sum",
+   "src": "0.30000000000000004",
+   "value": {
+    "float": "3fd3333333333334"
+   },
+   "repr": "0.30000000000000004"
+  },
+  {
+   "name": "f_123456789",
+   "src": "123456789.12345679",
+   "value": {
+    "float": "419d6f34547e6b75"
+   },
+   "repr": "123456789.12345679"
+  },
+  {
+   "name": "f_neg_exp",
+   "src": "-1e-10",
+   "value": {
+    "float": "bddb7cdfd9d7bdbb"
+   },
+   "repr": "-1e-10"
+  },
+  {
+   "name": "f_total_seconds",
+   "src": "3723.456789",
+   "value": {
+    "float": "40ad16e9e03f7058"
+   },
+   "repr": "3723.456789"
+  },
+  {
+   "name": "f_inf",
+   "src": null,
+   "value": {
+    "float": "7ff0000000000000"
+   },
+   "repr": "inf"
+  },
+  {
+   "name": "f_neginf",
+   "src": null,
+   "value": {
+    "float": "fff0000000000000"
+   },
+   "repr": "-inf"
+  },
+  {
+   "name": "f_nan",
+   "src": null,
+   "value": {
+    "float": "7ff8000000000000"
+   },
+   "repr": "nan"
+  },
+  {
+   "name": "nested",
+   "src": "{'a': [1, (2, 3), {'b': None}], 'c': (), 'd': [()], 'e': ((1,),)}",
+   "value": {
+    "dict": [
+     [
+      {
+       "str": "a"
+      },
+      {
+       "list": [
+        {
+         "int": "1"
+        },
+        {
+         "tuple": [
+          {
+           "int": "2"
+          },
+          {
+           "int": "3"
+          }
+         ]
+        },
+        {
+         "dict": [
+          [
+           {
+            "str": "b"
+           },
+           null
+          ]
+         ]
+        }
+       ]
+      }
+     ],
+     [
+      {
+       "str": "c"
+      },
+      {
+       "tuple": []
+      }
+     ],
+     [
+      {
+       "str": "d"
+      },
+      {
+       "list": [
+        {
+         "tuple": []
+        }
+       ]
+      }
+     ],
+     [
+      {
+       "str": "e"
+      },
+      {
+       "tuple": [
+        {
+         "tuple": [
+          {
+           "int": "1"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    ]
+   },
+   "repr": "{'a': [1, (2, 3), {'b': None}], 'c': (), 'd': [()], 'e': ((1,),)}"
+  },
+  {
+   "name": "dict_int_keys",
+   "src": "{1: 'a', 2: 'b'}",
+   "value": {
+    "dict": [
+     [
+      {
+       "int": "1"
+      },
+      {
+       "str": "a"
+      }
+     ],
+     [
+      {
+       "int": "2"
+      },
+      {
+       "str": "b"
+      }
+     ]
+    ]
+   },
+   "repr": "{1: 'a', 2: 'b'}"
+  },
+  {
+   "name": "dict_tuple_key",
+   "src": "{(1, 2): [True, False]}",
+   "value": {
+    "dict": [
+     [
+      {
+       "tuple": [
+        {
+         "int": "1"
+        },
+        {
+         "int": "2"
+        }
+       ]
+      },
+      {
+       "list": [
+        true,
+        false
+       ]
+      }
+     ]
+    ]
+   },
+   "repr": "{(1, 2): [True, False]}"
+  },
+  {
+   "name": "dict_order",
+   "src": "{'z': 1, 'a': 2, 'm': 3}",
+   "value": {
+    "dict": [
+     [
+      {
+       "str": "z"
+      },
+      {
+       "int": "1"
+      }
+     ],
+     [
+      {
+       "str": "a"
+      },
+      {
+       "int": "2"
+      }
+     ],
+     [
+      {
+       "str": "m"
+      },
+      {
+       "int": "3"
+      }
+     ]
+    ]
+   },
+   "repr": "{'z': 1, 'a': 2, 'm': 3}"
+  },
+  {
+   "name": "list_of_mixed",
+   "src": "[None, True, 0, 1.0, 's', [], (), {}]",
+   "value": {
+    "list": [
+     null,
+     true,
+     {
+      "int": "0"
+     },
+     {
+      "float": "3ff0000000000000"
+     },
+     {
+      "str": "s"
+     },
+     {
+      "list": []
+     },
+     {
+      "tuple": []
+     },
+     {
+      "dict": []
+     }
+    ]
+   },
+   "repr": "[None, True, 0, 1.0, 's', [], (), {}]"
+  },
+  {
+   "name": "ws_list",
+   "src": "[ 1 ,\n 2 ,\t3 ]",
+   "value": {
+    "list": [
+     {
+      "int": "1"
+     },
+     {
+      "int": "2"
+     },
+     {
+      "int": "3"
+     }
+    ]
+   },
+   "repr": "[1, 2, 3]"
+  },
+  {
+   "name": "trailing_comma_list",
+   "src": "[1, 2,]",
+   "value": {
+    "list": [
+     {
+      "int": "1"
+     },
+     {
+      "int": "2"
+     }
+    ]
+   },
+   "repr": "[1, 2]"
+  },
+  {
+   "name": "trailing_comma_tuple",
+   "src": "(1, 2,)",
+   "value": {
+    "tuple": [
+     {
+      "int": "1"
+     },
+     {
+      "int": "2"
+     }
+    ]
+   },
+   "repr": "(1, 2)"
+  },
+  {
+   "name": "trailing_comma_dict",
+   "src": "{'a': 1,}",
+   "value": {
+    "dict": [
+     [
+      {
+       "str": "a"
+      },
+      {
+       "int": "1"
+      }
+     ]
+    ]
+   },
+   "repr": "{'a': 1}"
+  },
+  {
+   "name": "one_tuple_ws",
+   "src": "( 1 , )",
+   "value": {
+    "tuple": [
+     {
+      "int": "1"
+     }
+    ]
+   },
+   "repr": "(1,)"
+  },
+  {
+   "name": "paren_int",
+   "src": "(1)",
+   "value": {
+    "int": "1"
+   },
+   "repr": "1"
+  },
+  {
+   "name": "paren_nested",
+   "src": "((1,),)",
+   "value": {
+    "tuple": [
+     {
+      "tuple": [
+       {
+        "int": "1"
+       }
+      ]
+     }
+    ]
+   },
+   "repr": "((1,),)"
+  },
+  {
+   "name": "neg_int",
+   "src": "-5",
+   "value": {
+    "int": "-5"
+   },
+   "repr": "-5"
+  },
+  {
+   "name": "neg_float",
+   "src": "-1.5",
+   "value": {
+    "float": "bff8000000000000"
+   },
+   "repr": "-1.5"
+  },
+  {
+   "name": "pos_int",
+   "src": "+5",
+   "value": {
+    "int": "5"
+   },
+   "repr": "5"
+  },
+  {
+   "name": "neg_spaced",
+   "src": "- 5",
+   "value": {
+    "int": "-5"
+   },
+   "repr": "-5"
+  },
+  {
+   "name": "neg_in_list",
+   "src": "[-1, -2.5, - 3]",
+   "value": {
+    "list": [
+     {
+      "int": "-1"
+     },
+     {
+      "float": "c004000000000000"
+     },
+     {
+      "int": "-3"
+     }
+    ]
+   },
+   "repr": "[-1, -2.5, -3]"
+  },
+  {
+   "name": "dq_str",
+   "src": "\"abc\"",
+   "value": {
+    "str": "abc"
+   },
+   "repr": "'abc'"
+  },
+  {
+   "name": "dq_with_squote",
+   "src": "\"it's\"",
+   "value": {
+    "str": "it's"
+   },
+   "repr": "\"it's\""
+  },
+  {
+   "name": "sq_with_escaped_squote",
+   "src": "'it\\'s'",
+   "value": {
+    "str": "it's"
+   },
+   "repr": "\"it's\""
+  },
+  {
+   "name": "dq_with_escaped_dquote",
+   "src": "\"say \\\"hi\\\"\"",
+   "value": {
+    "str": "say \"hi\""
+   },
+   "repr": "'say \"hi\"'"
+  },
+  {
+   "name": "esc_basic",
+   "src": "'\\\\ \\n \\r \\t \\a \\b \\f \\v \\' \\\"'",
+   "value": {
+    "str": "\\ \n \r \t \u0007 \b \f \u000b ' \""
+   },
+   "repr": "'\\\\ \\n \\r \\t \\x07 \\x08 \\x0c \\x0b \\' \"'"
+  },
+  {
+   "name": "esc_x",
+   "src": "'\\x41\\xe9'",
+   "value": {
+    "str": "A\u00e9"
+   },
+   "repr": "'A\u00e9'"
+  },
+  {
+   "name": "esc_u",
+   "src": "'\\u00e9\\ud55c'",
+   "value": {
+    "str": "\u00e9\ud55c"
+   },
+   "repr": "'\u00e9\ud55c'"
+  },
+  {
+   "name": "esc_U",
+   "src": "'\\U0001F600'",
+   "value": {
+    "str": "\ud83d\ude00"
+   },
+   "repr": "'\ud83d\ude00'"
+  },
+  {
+   "name": "esc_octal",
+   "src": "'\\101\\0\\377'",
+   "value": {
+    "str": "A\u0000\u00ff"
+   },
+   "repr": "'A\\x00\u00ff'"
+  },
+  {
+   "name": "esc_unknown",
+   "src": "'\\q'",
+   "value": {
+    "str": "\\q"
+   },
+   "repr": "'\\\\q'"
+  },
+  {
+   "name": "esc_line_continuation",
+   "src": "'a\\\nb'",
+   "value": {
+    "str": "ab"
+   },
+   "repr": "'ab'"
+  },
+  {
+   "name": "adjacent_concat",
+   "src": "'a' \"b\" 'c'",
+   "value": {
+    "str": "abc"
+   },
+   "repr": "'abc'"
+  },
+  {
+   "name": "adjacent_concat_nl",
+   "src": "('a'\n 'b')",
+   "value": {
+    "str": "ab"
+   },
+   "repr": "'ab'"
+  },
+  {
+   "name": "float_forms",
+   "src": "[1e5, 1E5, .5, 5., 1_0.5, 1e-3, 1e999]",
+   "value": {
+    "list": [
+     {
+      "float": "40f86a0000000000"
+     },
+     {
+      "float": "40f86a0000000000"
+     },
+     {
+      "float": "3fe0000000000000"
+     },
+     {
+      "float": "4014000000000000"
+     },
+     {
+      "float": "4025000000000000"
+     },
+     {
+      "float": "3f50624dd2f1a9fc"
+     },
+     {
+      "float": "7ff0000000000000"
+     }
+    ]
+   },
+   "repr": "[100000.0, 100000.0, 0.5, 5.0, 10.5, 0.001, inf]"
+  },
+  {
+   "name": "int_forms",
+   "src": "[0x1F, 0o17, 0b11, 1_000, 0]",
+   "value": {
+    "list": [
+     {
+      "int": "31"
+     },
+     {
+      "int": "15"
+     },
+     {
+      "int": "3"
+     },
+     {
+      "int": "1000"
+     },
+     {
+      "int": "0"
+     }
+    ]
+   },
+   "repr": "[31, 15, 3, 1000, 0]"
+  },
+  {
+   "name": "bool_none",
+   "src": "[True, False, None]",
+   "value": {
+    "list": [
+     true,
+     false,
+     null
+    ]
+   },
+   "repr": "[True, False, None]"
+  },
+  {
+   "name": "leading_trailing_ws",
+   "src": " \t[1] \n",
+   "value": {
+    "list": [
+     {
+      "int": "1"
+     }
+    ]
+   },
+   "repr": "[1]"
+  },
+  {
+   "name": "nested_ws",
+   "src": "{ 'a' : ( 1 , [ 2 ] ) , 'b' : { } }",
+   "value": {
+    "dict": [
+     [
+      {
+       "str": "a"
+      },
+      {
+       "tuple": [
+        {
+         "int": "1"
+        },
+        {
+         "list": [
+          {
+           "int": "2"
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     [
+      {
+       "str": "b"
+      },
+      {
+       "dict": []
+      }
+     ]
+    ]
+   },
+   "repr": "{'a': (1, [2]), 'b': {}}"
+  },
+  {
+   "name": "hash_comment",
+   "src": "[1, # c\n 2]",
+   "value": {
+    "list": [
+     {
+      "int": "1"
+     },
+     {
+      "int": "2"
+     }
+    ]
+   },
+   "repr": "[1, 2]"
+  },
+  {
+   "name": "str_with_hash",
+   "src": "'a # b'",
+   "value": {
+    "str": "a # b"
+   },
+   "repr": "'a # b'"
+  },
+  {
+   "name": "tuple_no_paren_not_allowed_in_list",
+   "src": "[(1, 2), (3,)]",
+   "value": {
+    "list": [
+     {
+      "tuple": [
+       {
+        "int": "1"
+       },
+       {
+        "int": "2"
+       }
+      ]
+     },
+     {
+      "tuple": [
+       {
+        "int": "3"
+       }
+      ]
+     }
+    ]
+   },
+   "repr": "[(1, 2), (3,)]"
+  },
+  {
+   "name": "empty_str_dq",
+   "src": "\"\"",
+   "value": {
+    "str": ""
+   },
+   "repr": "''"
+  },
+  {
+   "name": "sci_big",
+   "src": "1e16",
+   "value": {
+    "float": "4341c37937e08000"
+   },
+   "repr": "1e+16"
+  },
+  {
+   "name": "float_int_like",
+   "src": "10.0",
+   "value": {
+    "float": "4024000000000000"
+   },
+   "repr": "10.0"
+  },
+  {
+   "name": "tablespaces_dq",
+   "src": "[(\"ts 1\", 16390, \"/var/lib/pg tbs\")]",
+   "value": {
+    "list": [
+     {
+      "tuple": [
+       {
+        "str": "ts 1"
+       },
+       {
+        "int": "16390"
+       },
+       {
+        "str": "/var/lib/pg tbs"
+       }
+      ]
+     }
+    ]
+   },
+   "repr": "[('ts 1', 16390, '/var/lib/pg tbs')]"
+  }
+ ],
+ "reject": [
+  "",
+  "   ",
+  "foo",
+  "[1,",
+  "[1 2]",
+  "(1,2",
+  "{'a'}",
+  "{1, 2}",
+  "{'a': }",
+  "{'a' 1}",
+  "1 2",
+  "[1] [2]",
+  "'abc",
+  "\"abc",
+  "'a\nb'",
+  "b'x'",
+  "u'x'x",
+  "1+2",
+  "1+2j",
+  "2j",
+  "...",
+  "inf",
+  "-inf",
+  "nan",
+  "None1",
+  "none",
+  "true",
+  "[,]",
+  "(,)",
+  ",",
+  "[1,,2]",
+  "datetime.datetime(2020, 1, 1)",
+  "datetime.timedelta(seconds=1)",
+  "f(1)",
+  "[x for x in y]",
+  "1 if 2 else 3",
+  "lambda: 1",
+  "-'a'",
+  "-None",
+  "-True",
+  "--5",
+  "-[1]",
+  "+'a'",
+  "~1",
+  "not 1",
+  "9223372036854775808",
+  "-9223372036854775809",
+  "99999999999999999999",
+  "'\\x4'",
+  "'\\u12'",
+  "'\\U00110000'",
+  "'\\N{BULLET}'",
+  "0x",
+  "1__0",
+  "1_",
+  "01",
+  "1.2.3",
+  "1e",
+  "{'a': 1, 'b'}",
+  "[1, 2",
+  "[1, 2]]",
+  ")",
+  "(",
+  "'a' 1",
+  "[1]x",
+  "a.b",
+  "x[0]",
+  "{**a}",
+  "[*a]",
+  "{1: 2, **a}",
+  "'a' + 'b'",
+  "\"\"\"x\"\"\"y",
+  "r'x'",
+  "f'x'"
+ ]
+}
