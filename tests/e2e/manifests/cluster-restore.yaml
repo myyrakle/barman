@@ -1,0 +1,24 @@
+# PITR from the ObjectStore; __TARGET_TIME__ is filled in by kind.sh.
+# No plugin on this cluster, so it does not archive into pg-src's catalog.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: pg-restore
+  namespace: e2e
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:17
+  storage:
+    size: 2Gi
+  bootstrap:
+    recovery:
+      source: origin
+      recoveryTarget:
+        targetTime: "__TARGET_TIME__"
+  externalClusters:
+    - name: origin
+      plugin:
+        name: barman-cloud.cloudnative-pg.io
+        parameters:
+          barmanObjectName: store
+          serverName: pg-src

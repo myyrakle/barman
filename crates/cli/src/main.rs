@@ -31,6 +31,11 @@ fn main() {
     } else {
         // `barman-cloud <command> ...`; accept both `backup-list` and `barman-cloud-backup-list`.
         match rest.first().map(|s| s.to_string_lossy().into_owned()) {
+            // Only the multi-call entry point has this; the 8 commands keep the original CLI.
+            Some(first) if first == "--version" || first == "-V" => {
+                println!("barman-cloud (rust) {}", env!("CARGO_PKG_VERSION"));
+                0
+            }
             Some(first) => {
                 let full = if first.starts_with("barman-cloud-") {
                     first

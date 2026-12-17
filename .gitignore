@@ -5,3 +5,6 @@ tests/compat/oracle/venv/
 *~
 .*.swp
 __pycache__/
+
+# kind binary and kubeconfig for tests/e2e/kind.sh
+/.tools/

@@ -1,0 +1,11 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Backup
+metadata:
+  name: pg-src-ondemand
+  namespace: e2e
+spec:
+  cluster:
+    name: pg-src
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io

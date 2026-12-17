@@ -1,0 +1,6 @@
+# Only the Rust workspace is needed by the sidecar image build.
+*
+!Cargo.toml
+!Cargo.lock
+!crates/
+crates/**/tests/

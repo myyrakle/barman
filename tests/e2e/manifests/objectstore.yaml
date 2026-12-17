@@ -1,0 +1,31 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: minio-creds
+  namespace: e2e
+stringData:
+  ACCESS_KEY_ID: minioadmin
+  ACCESS_SECRET_KEY: minioadmin
+---
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: store
+  namespace: e2e
+spec:
+  retentionPolicy: "1d"
+  instanceSidecarConfiguration:
+    # check retention every 30s instead of 30m so the e2e sees it run
+    retentionPolicyIntervalSeconds: 30
+  configuration:
+    destinationPath: s3://backups/e2e
+    endpointURL: http://minio.minio.svc:9000
+    s3Credentials:
+      accessKeyId: {name: minio-creds, key: ACCESS_KEY_ID}
+      secretAccessKey: {name: minio-creds, key: ACCESS_SECRET_KEY}
+    wal:
+      compression: zstd
+      maxParallel: 4
+    data:
+      compression: zstd
+      jobs: 4
