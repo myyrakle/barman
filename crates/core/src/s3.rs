@@ -197,6 +197,14 @@ pub const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(60);
 /// Slowest sustained upload rate (bytes/s) an attempt with a request body is
 /// allowed before it is timed out and retried.
 pub const MIN_UPLOAD_RATE: u64 = 256 << 10;
+/// Least time CompleteMultipartUpload may take before its response headers.
+/// The store assembles the parts before answering: S3 sends `200` early and
+/// keeps the connection alive with whitespace, R2 may send nothing until it
+/// is done. boto3 has no attempt timeout and its read timeout is per recv,
+/// so the original never gives up on a slow completion.
+pub const COMPLETE_MIN_READ: Duration = Duration::from_secs(15 * 60);
+/// Additional completion allowance per part (10000 parts: +500 s).
+pub const COMPLETE_PER_PART: Duration = Duration::from_millis(50);
 
 /// `BARMAN_RS_S3_MAX_ATTEMPTS`: an integer in 1..=100 (default 10).
 pub fn max_attempts_from_env() -> std::result::Result<u32, CliError> {
@@ -266,6 +274,41 @@ impl Timeouts {
     fn upload_override(&self, len: usize) -> aws_sdk_s3::config::Builder {
         aws_sdk_s3::config::Builder::new().timeout_config(self.upload(len))
     }
+
+    /// CompleteMultipartUpload of `parts` parts: read = max(read, 15 min) +
+    /// 50 ms per part, rounded up to whole minutes (10000 parts: 24 min);
+    /// attempt = connect + read + 10 s as for every request.
+    pub fn complete(&self, parts: usize) -> aws_config::timeout::TimeoutConfig {
+        Self::config(CONNECT_TIMEOUT, Self::complete_read(self.read, parts))
+    }
+
+    fn complete_read(read: Duration, parts: usize) -> Duration {
+        let read = read.max(COMPLETE_MIN_READ) + COMPLETE_PER_PART * parts as u32;
+        Duration::from_secs((read.as_millis() as u64).div_ceil(60_000) * 60)
+    }
+}
+
+/// S3/R2 ETag of a completed multipart upload: hex MD5 of the concatenated
+/// binary MD5s of the parts, `-`, number of parts. `None` when a part ETag
+/// is not a plain MD5 (e.g. SSE-KMS on S3), so it cannot be predicted.
+pub fn multipart_etag<'a>(part_etags: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    use md5::Digest;
+    let mut h = md5::Md5::new();
+    let mut n = 0usize;
+    for e in part_etags {
+        let e = e.trim_matches('"');
+        if e.len() != 32 {
+            return None;
+        }
+        let mut raw = [0u8; 16];
+        for (i, b) in raw.iter_mut().enumerate() {
+            *b = u8::from_str_radix(e.get(2 * i..2 * i + 2)?, 16).ok()?;
+        }
+        h.update(raw);
+        n += 1;
+    }
+    let hex: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    Some(format!("{hex}-{n}"))
 }
 
 #[derive(Clone)]
@@ -601,6 +644,7 @@ impl Store {
             upload_id,
             part_size,
             timeouts: self.timeouts,
+            complete_read: None,
             buf: BytesMut::new(),
             next_part: 1,
             total: 0,
@@ -622,6 +666,8 @@ pub struct MultipartWriter {
     upload_id: String,
     part_size: usize,
     timeouts: Timeouts,
+    /// Test hook: CompleteMultipartUpload read timeout instead of [`Timeouts::complete`].
+    complete_read: Option<Duration>,
     /// At most `part_size` bytes: a part is cut as soon as it is full.
     buf: BytesMut,
     next_part: u32,
@@ -653,6 +699,13 @@ impl MultipartWriter {
 
     pub fn upload_id(&self) -> &str {
         &self.upload_id
+    }
+
+    /// Test hook: read timeout of CompleteMultipartUpload attempts (normally
+    /// [`Timeouts::complete`], at least 15 minutes).
+    #[doc(hidden)]
+    pub fn set_complete_read_timeout(&mut self, read: Duration) {
+        self.complete_read = Some(read);
     }
 
     /// Collects finished part tasks without waiting; returns the first failure.
@@ -767,6 +820,7 @@ impl MultipartWriter {
             return Err(CloudError::Other(format!("uploaded part sizes are not uniform: {verified:?}")));
         }
 
+        let expected_etag = multipart_etag(completed.iter().map(|(_, e)| e.as_str()));
         let cmu = CompletedMultipartUpload::builder()
             .set_parts(Some(
                 completed
@@ -775,15 +829,34 @@ impl MultipartWriter {
                     .collect(),
             ))
             .build();
-        self.client
+        let timeouts = match self.complete_read {
+            Some(read) => Timeouts::config(CONNECT_TIMEOUT, read),
+            None => self.timeouts.complete(count),
+        };
+        let res = self
+            .client
             .complete_multipart_upload()
             .bucket(&self.bucket)
             .key(&self.key)
             .upload_id(&self.upload_id)
             .multipart_upload(cmu)
+            .customize()
+            .config_override(aws_sdk_s3::config::Builder::new().timeout_config(timeouts))
             .send()
-            .await
-            .map_err(|e| classify(&format!("complete multipart {}", self.key), e))?;
+            .await;
+        if let Err(e) = res {
+            let err = classify(&format!("complete multipart {}", self.key), e);
+            // An attempt may have committed the upload before failing (timed
+            // out response, dropped connection): its retry then gets
+            // NoSuchUpload. Accept only the object this upload produces.
+            if !self.completed_object_matches(expected_etag.as_deref()).await {
+                return Err(err);
+            }
+            crate::log::warning(&format!(
+                "CompleteMultipartUpload of {} failed ({err}), but the object is in place with the expected ETag and size",
+                self.key
+            ));
+        }
         self.closed = true;
         Ok(UploadStats {
             start_time: self.start_time,
@@ -792,6 +865,24 @@ impl MultipartWriter {
             size: self.total,
             verified_part_sizes: verified,
         })
+    }
+
+    /// Reconciliation after a failed CompleteMultipartUpload: `true` iff the
+    /// key holds an object whose ETag is the multipart ETag computed from this
+    /// upload's part ETags (MD5 of the part MD5s + `-<parts>`, the S3 and R2
+    /// rule) and whose size is the number of bytes written. The ETag depends
+    /// on every part's content and on the part boundaries, so an older object
+    /// at the key matches only if it is byte-for-byte this upload's content.
+    /// Unpredictable part ETags or a failed HEAD give `false`.
+    async fn completed_object_matches(&self, expected_etag: Option<&str>) -> bool {
+        let Some(expected) = expected_etag else { return false };
+        match self.client.head_object().bucket(&self.bucket).key(&self.key).send().await {
+            Ok(o) => {
+                o.e_tag().is_some_and(|e| e.trim_matches('"').eq_ignore_ascii_case(expected))
+                    && o.content_length() == Some(self.total as i64)
+            }
+            Err(_) => false,
+        }
     }
 
     async fn list_part_sizes(&self) -> Result<Vec<u64>> {
@@ -891,6 +982,31 @@ mod tests {
         let t = Timeouts::new(Some(5));
         assert_eq!(t.base().read_timeout(), Some(Duration::from_secs(5)));
         assert_eq!(t.upload(16 << 20).read_timeout(), Some(Duration::from_secs(5 + 90)));
+    }
+
+    #[test]
+    fn complete_timeouts() {
+        let t = Timeouts::new(None);
+        // 10000 parts: 15 min + 500 s -> 1400 s -> 24 min read
+        let c = t.complete(10_000);
+        assert_eq!(c.connect_timeout(), Some(Duration::from_secs(10)));
+        assert_eq!(c.read_timeout(), Some(Duration::from_secs(24 * 60)));
+        assert_eq!(c.operation_attempt_timeout(), Some(Duration::from_secs(10 + 24 * 60 + 10)));
+        assert_eq!(t.complete(1).read_timeout(), Some(Duration::from_secs(16 * 60)));
+        // a longer --read-timeout is kept
+        assert_eq!(Timeouts::new(Some(3600)).complete(0).read_timeout(), Some(Duration::from_secs(3600)));
+        assert_eq!(Timeouts::new(Some(2)).complete(0).read_timeout(), Some(COMPLETE_MIN_READ));
+    }
+
+    #[test]
+    fn multipart_etags() {
+        // md5("a") / md5("b"); md5(raw1 || raw2) computed with Python hashlib
+        let a = "\"0cc175b9c0f1b6a831c399e269772661\"";
+        let b = "92eb5ffee6ae2fec3ad71c777531578f";
+        assert_eq!(multipart_etag([a, b]).as_deref(), Some("96e024ba2074fe77e8e965ba43a704be-2"));
+        assert_eq!(multipart_etag([a]).unwrap().rsplit_once('-').unwrap().1, "1");
+        assert_eq!(multipart_etag(["\"abc\""]), None);
+        assert_eq!(multipart_etag(["zz175b9c0f1b6a831c399e269772661z"]), None);
     }
 
     #[test]

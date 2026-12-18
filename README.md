@@ -27,7 +27,14 @@ unit tests and `make test-it`.
 - Timeouts: connect 10 s; read 60 s or `--read-timeout`; requests with a body
   (PutObject, UploadPart) get `read + size / 256 KiB/s` (30 s steps) since the
   SDK's read timeout includes sending the body; per-attempt cap = connect +
-  read + 10 s.
+  read + 10 s. CompleteMultipartUpload (the store assembles up to 10000
+  parts before answering) gets read = max(read, 15 min) + 50 ms per part,
+  in whole minutes (24 min for 10000 parts).
+- Completion reconciliation: when CompleteMultipartUpload fails (e.g. the
+  attempt that committed timed out and its retry got NoSuchUpload), a HEAD
+  accepts the upload iff the key's ETag equals the multipart ETag computed
+  from this upload's part ETags (MD5 of the part MD5s + `-<parts>`, as S3 and
+  R2 do) and its size equals the bytes written; otherwise it fails and aborts.
 - Retries: standard mode, 10 attempts per request with 1-20 s exponential
   backoff (`BARMAN_RS_S3_MAX_ATTEMPTS`, 1-100). Invalid values exit 3.
 - zstd backups: `BARMAN_RS_ZSTD_LEVEL` (default 3), `BARMAN_RS_ZSTD_THREADS`

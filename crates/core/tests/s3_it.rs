@@ -169,22 +169,25 @@ fn part_fault_proxy(upstream: &str, fail: usize) -> PartFaultProxy {
             let (up, seen, failed) = (up.clone(), seen2.clone(), failed.clone());
             std::thread::spawn(move || {
                 let _ = proxy_conn(c, &up, |head, body| {
-                    let line = &head[0];
-                    let part = line
-                        .split(['?', '&', ' '])
-                        .find_map(|kv| kv.strip_prefix("partNumber="))
-                        .and_then(|n| n.parse::<u32>().ok());
-                    let n = part.filter(|_| line.starts_with("PUT "))?;
-                    let k = failed.fetch_add(1, Ordering::SeqCst);
-                    let inject = k < fail;
-                    seen.lock().unwrap().push((n, body.len(), inject));
-                    inject.then_some({
-                        if k % 2 == 0 {
-                            ("500 Internal Server Error", "InternalError")
-                        } else {
-                            ("503 Slow Down", "SlowDown")
-                        }
-                    })
+                    let fault = (|| {
+                        let line = &head[0];
+                        let part = line
+                            .split(['?', '&', ' '])
+                            .find_map(|kv| kv.strip_prefix("partNumber="))
+                            .and_then(|n| n.parse::<u32>().ok());
+                        let n = part.filter(|_| line.starts_with("PUT "))?;
+                        let k = failed.fetch_add(1, Ordering::SeqCst);
+                        let inject = k < fail;
+                        seen.lock().unwrap().push((n, body.len(), inject));
+                        inject.then_some({
+                            if k % 2 == 0 {
+                                ("500 Internal Server Error", "InternalError")
+                            } else {
+                                ("503 Slow Down", "SlowDown")
+                            }
+                        })
+                    })();
+                    fault.map_or(Action::Forward, |(status, code)| Action::Error(status, code))
                 });
             });
         }
@@ -192,12 +195,27 @@ fn part_fault_proxy(upstream: &str, fail: usize) -> PartFaultProxy {
     PartFaultProxy { endpoint, seen }
 }
 
-/// Serves one connection (keep-alive) by forwarding each request to
-/// `up`, unless `fault(head, body)` returns `(status, code)` to send instead.
+/// What [`proxy_conn`] does with a request.
+enum Action {
+    /// Forward to the upstream and relay the response.
+    Forward,
+    /// Answer with this status and S3 error code (not forwarded).
+    Error(&'static str, &'static str),
+    /// Wait, then forward and relay the response.
+    DelayThenForward(std::time::Duration),
+    /// Forward (the upstream acts on it), then never send the response:
+    /// the connection stays open until the client gives up on it.
+    ForwardThenHang,
+    /// Forward, relay the response and record its status line.
+    ForwardRecord(std::sync::Arc<std::sync::Mutex<Vec<String>>>),
+}
+
+/// Serves one connection (keep-alive) by handling each request as
+/// `action(head, body)` says.
 fn proxy_conn(
     client: std::net::TcpStream,
     up: &str,
-    fault: impl Fn(&[String], &[u8]) -> Option<(&'static str, &'static str)>,
+    action: impl Fn(&[String], &[u8]) -> Action,
 ) -> std::io::Result<()> {
     use std::io::{BufRead, BufReader, Read, Write};
     let mut reader = BufReader::new(client.try_clone()?);
@@ -227,7 +245,8 @@ fn proxy_conn(
         let len: usize = header("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
         let mut body = vec![0; len];
         reader.read_exact(&mut body)?;
-        if let Some((status, code)) = fault(&head, &body) {
+        let act = action(&head, &body);
+        if let Action::Error(status, code) = &act {
             let xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>{code}</Code><Message>injected</Message></Error>");
             write!(
                 client,
@@ -235,6 +254,9 @@ fn proxy_conn(
                 xml.len()
             )?;
             continue;
+        }
+        if let Action::DelayThenForward(d) = &act {
+            std::thread::sleep(*d);
         }
         let mut upstream = std::net::TcpStream::connect(up)?;
         let mut req = head[0].clone();
@@ -250,6 +272,18 @@ fn proxy_conn(
         upstream.write_all(&body)?;
         let mut resp = vec![];
         upstream.read_to_end(&mut resp)?;
+        match &act {
+            Action::ForwardThenHang => {
+                let mut sink = [0u8; 4096];
+                while matches!(reader.read(&mut sink), Ok(n) if n > 0) {}
+                return Ok(());
+            }
+            Action::ForwardRecord(log) => {
+                let line = resp.split(|b| *b == b'\r').next().unwrap_or_default();
+                log.lock().unwrap().push(String::from_utf8_lossy(line).into_owned());
+            }
+            _ => {}
+        }
         // MinIO closes after the response; tell the client to reconnect too.
         client.write_all(&resp)?;
         return Ok(());
@@ -292,5 +326,172 @@ async fn multipart_survives_transient_part_errors() {
     let mut body = Vec::new();
     s.get_stream(&key).await.unwrap().read_to_end(&mut body).await.unwrap();
     assert!(body == data, "content differs after retries");
+    s.delete_many(&[key]).await.unwrap();
+}
+
+// --------------------------------------------- CompleteMultipartUpload faults
+
+/// Proxy in front of MinIO handing the n-th (0-based) CompleteMultipartUpload
+/// request to `on_complete(n)`; everything else is forwarded. Returns the
+/// endpoint and the number of Complete requests seen.
+fn complete_proxy(
+    upstream: &str,
+    on_complete: impl Fn(usize) -> Action + Send + Sync + 'static,
+) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", l.local_addr().unwrap());
+    let up = upstream.trim_start_matches("http://").trim_end_matches('/').to_string();
+    let count = Arc::new(AtomicUsize::new(0));
+    let (count2, on_complete) = (count.clone(), Arc::new(on_complete));
+    std::thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            let (up, count, on_complete) = (up.clone(), count2.clone(), on_complete.clone());
+            std::thread::spawn(move || {
+                let _ = proxy_conn(c, &up, |head, _| {
+                    let line = &head[0];
+                    // POST /bucket/key?uploadId=... (CreateMultipartUpload is ?uploads)
+                    if line.starts_with("POST ") && line.contains("uploadId=") {
+                        on_complete(count.fetch_add(1, Ordering::SeqCst))
+                    } else {
+                        Action::Forward
+                    }
+                });
+            });
+        }
+    });
+    (endpoint, count)
+}
+
+async fn proxied_store(env: &common::MinioEnv, endpoint: &str, prefix: &str, read_timeout: u64) -> Store {
+    let args = CloudArgs {
+        endpoint_url: Some(endpoint.to_string()),
+        cloud_provider: "aws-s3".into(),
+        destination: format!("s3://{}/{}", env.bucket, prefix),
+        server_name: "srv".into(),
+        read_timeout: Some(read_timeout),
+        ..Default::default()
+    };
+    Store::new(&args, 2).await.unwrap()
+}
+
+/// 12 MiB in 5 MiB parts, distinct content per part.
+fn data_12m(seed: u8) -> Vec<u8> {
+    (0..(12 * MIB)).map(|i| (i / MIB) as u8 ^ (i % 253) as u8 ^ seed).collect()
+}
+
+async fn upload(s: &Store, key: &str, data: &[u8], complete_read: Option<u64>) -> barman_cloud_core::s3::Result<u64> {
+    let mut w = s.multipart(key, 5 * MIB, &[]).await?;
+    if let Some(t) = complete_read {
+        w.set_complete_read_timeout(std::time::Duration::from_secs(t));
+    }
+    for c in data.chunks(MIB + 777) {
+        w.write(c).await?;
+    }
+    Ok(w.finish().await?.size)
+}
+
+async fn content(s: &Store, key: &str) -> Vec<u8> {
+    let mut body = Vec::new();
+    s.get_stream(key).await.unwrap().read_to_end(&mut body).await.unwrap();
+    body
+}
+
+/// A slow CompleteMultipartUpload (store assembling many parts) is waited
+/// for: the response comes after 6 s, three times the 2 s read timeout every
+/// other request gets here, and is not retried.
+#[tokio::test]
+async fn slow_complete_is_waited_for() {
+    let Some(env) = common::minio() else { return };
+    let (ep, completes) =
+        complete_proxy(&env.endpoint, |_| Action::DelayThenForward(std::time::Duration::from_secs(6)));
+    let prefix = uniq("slowcomplete");
+    let s = proxied_store(&env, &ep, &prefix, 2).await;
+    let key = format!("{prefix}/obj");
+    let data = data_12m(1);
+    let t = std::time::Instant::now();
+    assert_eq!(upload(&s, &key, &data, None).await.unwrap(), data.len() as u64);
+    assert!(t.elapsed() >= std::time::Duration::from_secs(6));
+    assert_eq!(completes.load(std::sync::atomic::Ordering::SeqCst), 1, "Complete must not be retried");
+    assert!(content(&s, &key).await == data);
+    s.delete_many(&[key]).await.unwrap();
+}
+
+/// The first CompleteMultipartUpload commits but its response never arrives:
+/// the attempt times out, the retry gets NoSuchUpload, and the HEAD
+/// reconciliation (multipart ETag + size) reports the upload as done.
+#[tokio::test]
+async fn committed_complete_with_lost_response_is_reconciled() {
+    let Some(env) = common::minio() else { return };
+    let statuses = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let st = statuses.clone();
+    let (ep, completes) =
+        complete_proxy(
+            &env.endpoint,
+            move |n| {
+                if n == 0 {
+                    Action::ForwardThenHang
+                } else {
+                    Action::ForwardRecord(st.clone())
+                }
+            },
+        );
+    let prefix = uniq("lostcomplete");
+    let s = proxied_store(&env, &ep, &prefix, 2).await;
+    let key = format!("{prefix}/obj");
+    let data = data_12m(2);
+    assert_eq!(upload(&s, &key, &data, Some(2)).await.unwrap(), data.len() as u64);
+    assert_eq!(completes.load(std::sync::atomic::Ordering::SeqCst), 2);
+    let statuses = statuses.lock().unwrap().clone();
+    assert_eq!(statuses.len(), 1, "{statuses:?}");
+    assert!(statuses[0].contains(" 404 "), "the retry must have met NoSuchUpload: {statuses:?}");
+    assert_eq!(s.head(&key).await.unwrap(), Some(data.len() as u64));
+    assert!(content(&s, &key).await == data);
+    s.delete_many(&[key]).await.unwrap();
+}
+
+/// Reconciliation does not mistake an older object at the key for this
+/// upload, even with the same size and number of parts: the Complete fails
+/// with NoSuchUpload (never committed), the upload fails and is aborted, and
+/// the older object is left as it was.
+#[tokio::test]
+async fn reconciliation_rejects_an_older_object() {
+    let Some(env) = common::minio() else { return };
+    let prefix = uniq("oldobj");
+    let key = format!("{prefix}/obj");
+    let direct = store(&env, &prefix).await;
+    let old = data_12m(3);
+    upload(&direct, &key, &old, None).await.unwrap();
+    let (ep, completes) = complete_proxy(&env.endpoint, |_| Action::Error("404 Not Found", "NoSuchUpload"));
+    let s = proxied_store(&env, &ep, &prefix, 2).await;
+    let new = data_12m(4);
+    let err = upload(&s, &key, &new, None).await.expect_err("an older object must not count as this upload");
+    assert!(matches!(err, CloudError::NotFound(_)), "{err:?}");
+    assert_eq!(completes.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(content(&direct, &key).await == old, "the older object must be untouched");
+    assert_eq!(in_progress(&direct, &env.bucket, &prefix).await, 0, "the failed upload must be aborted");
+    direct.delete_many(&[key]).await.unwrap();
+}
+
+/// The multipart ETag computed from the part ETags is what MinIO reports.
+#[tokio::test]
+async fn multipart_etag_matches_store() {
+    let Some(env) = common::minio() else { return };
+    let prefix = uniq("etag");
+    let s = store(&env, &prefix).await;
+    let key = format!("{prefix}/obj");
+    let data = data_12m(5);
+    upload(&s, &key, &data, None).await.unwrap();
+    let parts: Vec<String> = data
+        .chunks(5 * MIB)
+        .map(|c| {
+            use md5::Digest;
+            md5::Md5::digest(c).iter().map(|b| format!("{b:02x}")).collect()
+        })
+        .collect();
+    let expected = barman_cloud_core::s3::multipart_etag(parts.iter().map(String::as_str)).unwrap();
+    let head = s.client().head_object().bucket(&env.bucket).key(&key).send().await.unwrap();
+    assert_eq!(head.e_tag().unwrap().trim_matches('"'), expected);
     s.delete_many(&[key]).await.unwrap();
 }
