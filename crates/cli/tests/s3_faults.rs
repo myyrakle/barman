@@ -5,7 +5,7 @@
 
 use std::io::Read;
 use std::net::{TcpListener, TcpStream};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -44,7 +44,19 @@ fn tmpdir(name: &str) -> std::path::PathBuf {
     d
 }
 
+/// Runs the binary and measures the time until the PROCESS exits.
+///
+/// stdout/stderr go to files, not pipes: on macOS std creates pipes with
+/// `pipe()` + a separate `FD_CLOEXEC` (no `pipe2`), so a child spawned by a
+/// concurrent test thread in between inherits the write end of another
+/// child's stderr pipe. `Command::output()` then waits for EOF until that
+/// unrelated child exits too (a ~6 s wal-restore reported at 64 s, the
+/// lifetime of the concurrent wal-archive processes). With files and `wait()`
+/// a leaked descriptor delays nothing.
 fn run(args: &[&str], envs: &[(&str, &str)]) -> (Output, Duration) {
+    static SEQ: AtomicUsize = AtomicUsize::new(0);
+    let d = tmpdir(&format!("out{}", SEQ.fetch_add(1, Ordering::SeqCst)));
+    let (out, err) = (d.join("stdout"), d.join("stderr"));
     let mut c = Command::new(BIN);
     c.args(args)
         .env("AWS_ACCESS_KEY_ID", "k")
@@ -53,13 +65,19 @@ fn run(args: &[&str], envs: &[(&str, &str)]) -> (Output, Duration) {
         .env("AWS_DEFAULT_REGION", "us-east-1")
         .env("AWS_EC2_METADATA_DISABLED", "true")
         .env_remove("AWS_PROFILE")
-        .env_remove("BARMAN_RS_S3_MAX_ATTEMPTS");
+        .env_remove("BARMAN_RS_S3_MAX_ATTEMPTS")
+        .stdin(Stdio::null())
+        .stdout(std::fs::File::create(&out).unwrap())
+        .stderr(std::fs::File::create(&err).unwrap());
     for (k, v) in envs {
         c.env(k, v);
     }
     let t = Instant::now();
-    let o = c.output().unwrap();
-    (o, t.elapsed())
+    let status = c.status().unwrap();
+    let took = t.elapsed();
+    let o = Output { status, stdout: std::fs::read(&out).unwrap(), stderr: std::fs::read(&err).unwrap() };
+    let _ = std::fs::remove_dir_all(&d);
+    (o, took)
 }
 
 fn check(what: &str, (o, took): (Output, Duration), code: i32, max: Duration) {
@@ -69,10 +87,25 @@ fn check(what: &str, (o, took): (Output, Duration), code: i32, max: Duration) {
     assert!(err.contains("timeout") || err.contains("timed out"), "{what}: not a timeout:\n{err}");
 }
 
+/// Worst case of one request against a silent endpoint, from the client
+/// configuration (`s3::Timeouts`, `retry_config`): every attempt is cut by
+/// the attempt timeout `connect 10 s + read + 10 s` at the latest (the read
+/// timeout alone ends it once connected), and the standard retry mode waits
+/// `1 s * 2^(n-1) * jitter` (< 1 s for the only backoff of 2 attempts).
+fn worst_case(attempts: u32, read: u64) -> Duration {
+    let attempt = Duration::from_secs(10 + read + 10);
+    attempt * attempts + Duration::from_secs(attempts as u64 - 1)
+}
+
 /// `--read-timeout 2`, 2 attempts: each command gives up within its bound
 /// with its usual exit code for that error (wal-archive: `except Exception`
-/// = 4; wal-restore and the connectivity checks: network = 2). A request with
-/// a body gets `read + 30 s` per attempt (upload allowance, 30 s steps).
+/// = 4; wal-restore and the connectivity checks: network = 2). Each command
+/// fails at its first request (wal-archive: PutObject; wal-restore:
+/// ListObjectsV2; check-wal-archive and `--test`: HeadBucket), so its bound
+/// is [`worst_case`] of that request plus 10 s for process start-up under
+/// load: 2 x 22 s + 1 s + 10 s = 55 s without a body; PutObject of the
+/// 64 KiB WAL gets read + 30 s (upload allowance, 30 s steps), so
+/// 2 x 52 s + 1 s + 10 s = 115 s. Typical: ~6 s and ~65 s (2 x 32 s + backoff).
 #[test]
 fn silent_endpoint_times_out_with_read_timeout() {
     let s = silent_server();
@@ -84,7 +117,8 @@ fn silent_endpoint_times_out_with_read_timeout() {
     let dest = dest.to_str().unwrap();
     let env = [("BARMAN_RS_S3_MAX_ATTEMPTS", "2")];
     let common = ["--endpoint-url", &s.endpoint, "--read-timeout", "2"];
-    let (short, put) = (Duration::from_secs(30), Duration::from_secs(2 * 32 + 20));
+    let margin = Duration::from_secs(10);
+    let (short, put) = (worst_case(2, 2) + margin, worst_case(2, 2 + 30) + margin);
     let a = |cmd: &str, extra: &[&str]| -> Vec<String> {
         let mut v = vec![cmd.to_string()];
         v.extend(common.iter().map(|x| x.to_string()));
@@ -135,7 +169,8 @@ fn silent_endpoint_times_out_by_default() {
         &[("BARMAN_RS_S3_MAX_ATTEMPTS", "1")],
     );
     assert!(t.1 >= Duration::from_secs(55), "gave up before the read timeout: {:?}", t.1);
-    check("wal-restore (defaults)", t, 2, Duration::from_secs(90));
+    // one 60 s read timeout (typical ~61 s); worst case 80 s attempt + 10 s
+    check("wal-restore (defaults)", t, 2, worst_case(1, 60) + Duration::from_secs(10));
     let _ = std::fs::remove_dir_all(&d);
 }
 
