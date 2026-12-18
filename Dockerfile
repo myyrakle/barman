@@ -38,6 +38,11 @@ COPY crates/ crates/
 ENV CARGO_PROFILE_RELEASE_STRIP=symbols \
     CARGO_PROFILE_RELEASE_LTO=thin \
     CARGO_TARGET_DIR=/target
+# Both arch builds run on $BUILDPLATFORM concurrently and share the registry
+# cache, but cargo's package-cache lock lives outside the mount. Serialize the
+# download/unpack so two cargos don't extract the same crate at once.
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    cargo fetch --locked
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/target,id=barman-rs-target-${TARGETARCH} \
     case "${TARGETARCH}" in \
